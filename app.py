@@ -496,11 +496,12 @@ def loud_clip(src, dst):
 def yt_process(jid):
     j = yt_jobs[jid]
     j.update(state="working", message="Subtitrlar olinmoqda…")
+    merged = False
     if j.get("captions"):                      # sent by the phone app (YouTube blocks most servers)
-        snips, lang = j["captions"]
+        snips, lang, merged = j["captions"]
     else:
         snips, lang = get_captions(j["vid"])
-    lines = merge_lines(snips)
+    lines = snips if merged else merge_lines(snips)
     if not lines:
         raise RuntimeError("Subtitrlar boʻsh.")
     j.update(total=len(lines), lang=lang, message="Tarjima va ovoz…")
@@ -509,6 +510,8 @@ def yt_process(jid):
         part = lines[i:i + 6]
         src = [l["text"] for l in part]
         uz = src if lang == "uz" else translate_all(src, lang, lambda f: None)
+        if lang != "uz" and not any(u.strip() for u in uz):
+            raise RuntimeError("Tarjima xizmati javob bermadi. Ilovadan foydalaning yoki keyinroq urinib koʻring.")
         for k, (l, u) in enumerate(zip(part, uz)):
             n = i + k
             u = normalize_uz(u)
@@ -522,7 +525,7 @@ def yt_process(jid):
                 try: os.remove(raw)
                 except OSError: pass
             j["lines"].append({"n": n, "start": round(l["start"], 2), "end": round(l["end"], 2),
-                               "src": l["text"], "uz": u, "audio": ok})
+                               "src": l.get("src", l["text"]), "uz": u, "audio": ok})
             j["updated"] = time.time()
         j["progress"] = int(len(j["lines"]) / len(lines) * 100)
     j.update(state="done", progress=100, message="Tayyor!")
@@ -635,13 +638,30 @@ def parse_phone_captions(raw):
     try:
         d = json.loads(raw)
         lang = str(d.get("lang") or "en").split("-")[0][:5]
-        snips = [{"start": float(x["start"]), "dur": float(x.get("dur") or 0), "text": str(x["text"])[:500]}
-                 for x in d["snippets"][:6000] if str(x.get("text", "")).strip()]
+        merged = bool(d.get("merged"))
+        snips = []
+        for x in d["snippets"][:6000]:
+            t = str(x.get("text", ""))[:800]
+            if not t.strip():
+                continue
+            item = {"start": float(x["start"]), "dur": float(x.get("dur") or 0), "text": t}
+            if merged:
+                item["end"] = float(x.get("end", item["start"] + item["dur"]))
+                item["src"] = str(x.get("src", t))[:800]
+            snips.append(item)
     except Exception:
         raise HTTPException(400, "Subtitrlar notoʻgʻri.")
     if not snips:
         raise HTTPException(400, "Subtitrlar boʻsh.")
-    return snips, lang
+    return snips, lang, merged
+
+@app.post("/api/yt/merge")
+def yt_merge(captions: str = Form(...)):
+    """Phone app: join caption pieces into sentences before it translates them."""
+    snips, lang, _ = parse_phone_captions(captions)
+    lines = merge_lines(snips)
+    return {"lang": lang, "lines": [{"start": round(l["start"], 2), "end": round(l["end"], 2),
+                                     "text": fix_names(l["text"])} for l in lines]}
 
 @app.post("/api/yt")
 def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = Form("")):

@@ -193,14 +193,15 @@ window.__uzNativeCb = (id, json) => {
   let r; try { r = JSON.parse(json); } catch (e) { r = { ok: false }; }
   if (done) done(r);
 };
-function nativeCaptions(vid) {
+function nativeCall(start, ms) {
   return new Promise(res => {
     const id = "c" + Date.now() + Math.random().toString(36).slice(2, 6);
     nativeWaits[id] = res;
-    setTimeout(() => { if (nativeWaits[id]) { delete nativeWaits[id]; res({ ok: false, error: "YouTube javob bermadi. Qayta urinib koʻring." }); } }, 60000);
-    try { window.UzNative.fetchCaptions(vid, id); } catch (e) { delete nativeWaits[id]; res({ ok: false }); }
+    setTimeout(() => { if (nativeWaits[id]) { delete nativeWaits[id]; res({ ok: false, error: "Javob kelmadi. Qayta urinib koʻring." }); } }, ms || 90000);
+    try { start(id); } catch (e) { delete nativeWaits[id]; res({ ok: false }); }
   });
 }
+function nativeCaptions(vid) { return nativeCall(cb => window.UzNative.fetchCaptions(vid, cb), 60000); }
 
 async function startYt(url) {
   url = (url || "").trim();
@@ -215,8 +216,23 @@ async function startYt(url) {
     $("#ytGo").textContent = "Subtitrlar olinmoqda…";
     const c = await nativeCaptions(vid);
     $("#ytGo").textContent = "Oʻzbekcha koʻrish";
-    if (!c.ok) { $("#ytGo").disabled = false; alert(c.error || "Subtitrlarni olib boʻlmadi."); return; }
-    fd.append("captions", JSON.stringify({ lang: c.lang, snippets: c.snippets }));
+    if (!c.ok) { $("#ytGo").textContent = "Oʻzbekcha koʻrish"; $("#ytGo").disabled = false; alert(c.error || "Subtitrlarni olib boʻlmadi."); return; }
+    let payload = { lang: c.lang, snippets: c.snippets };
+    if (c.lang !== "uz" && window.UzNative.translate) {
+      // join pieces into sentences on the server, translate them on the phone
+      $("#ytGo").textContent = "Tarjima qilinmoqda…";
+      try {
+        const mf = new FormData(); mf.append("captions", JSON.stringify(payload));
+        const m = await (await fetch("api/yt/merge", { method: "POST", body: mf })).json();
+        const t = await nativeCall(cb => window.UzNative.translate(JSON.stringify(m.lines.map(l => l.text)), c.lang, cb));
+        if (t.ok && t.lines.some(x => x && x.trim())) {
+          payload = { lang: "uz", merged: true, snippets: m.lines.map((l, i) => ({
+            start: l.start, end: l.end, dur: l.end - l.start, text: t.lines[i] || "", src: l.text })) };
+        }
+      } catch (e) {}
+    }
+    $("#ytGo").textContent = "Oʻzbekcha koʻrish";
+    fd.append("captions", JSON.stringify(payload));
   }
   let r, j;
   try { r = await fetch("api/yt", { method: "POST", body: fd }); j = await r.json(); }
