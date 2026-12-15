@@ -461,14 +461,14 @@ def pick_voices(wav16k, segs, mode):
     major = max(set(known), key=known.count) if known else VOICE_MAN
     return [v or major for v in voices]
 
-async def _tts(text, voice, path):
+async def _tts(text, voice, path, volume="+0%"):
     import edge_tts
-    await edge_tts.Communicate(text, voice).save(path)
+    await edge_tts.Communicate(text, voice, volume=volume).save(path)
 
-def tts(text, voice, path):
+def tts(text, voice, path, volume="+0%"):
     for attempt in range(4):
         try:
-            asyncio.run(_tts(text, voice, path))
+            asyncio.run(_tts(text, voice, path, volume))
             if os.path.getsize(path) > 0:
                 return True
         except Exception:
@@ -609,7 +609,7 @@ def janitor():
 # The phone plays the video in YouTube's own player; the server only reads the video's
 # subtitles, translates them and makes one short Uzbek voice clip per line.
 # Nothing is downloaded from YouTube except the subtitle text.
-YT_MAX_LINES = 900
+YT_MAX_LINES = 4000
 yt_jobs = {}          # jid -> job
 yt_cache = {}         # (video_id, voice) -> jid
 yt_queue = queue.Queue()
@@ -732,30 +732,40 @@ def yt_process(jid):
         raise RuntimeError("Subtitrlar boʻsh.")
     j.update(total=len(lines), lang=lang, message="Tarjima va ovoz…")
     voice = VOICE_WOMAN if j["voice"] == "woman" else VOICE_MAN
-    for i in range(0, len(lines), 6):
-        part = lines[i:i + 6]
-        src = [l["text"] for l in part]
-        uz = src if lang == "uz" else translate_all(src, lang, lambda f: None)
-        if lang != "uz" and not any(u.strip() for u in uz):
-            raise RuntimeError("Tarjima xizmati javob bermadi. Ilovadan foydalaning yoki keyinroq urinib koʻring.")
-        for k, (l, u) in enumerate(zip(part, uz)):
-            n = i + k
-            u = use_loanwords(normalize_uz(u), l.get("src", l["text"]))
-            if j.get("style") != "formal":
-                u = informal_uz(u)
-            raw, clip = os.path.join(j["dir"], f"r{n}.mp3"), os.path.join(j["dir"], f"c{n}.mp3")
-            ok = bool(u.strip(" .")) and tts(speak_names(u, l.get("src", l["text"])), voice, raw)
-            if ok:
-                try:
-                    loud_clip(raw, clip)
-                except Exception:
-                    shutil.copy(raw, clip)
-                try: os.remove(raw)
-                except OSError: pass
-            j["lines"].append({"n": n, "start": round(l["start"], 2), "end": round(l["end"], 2),
-                               "src": l.get("src", l["text"]), "uz": u, "audio": ok})
+    from concurrent.futures import ThreadPoolExecutor
+
+    def make_clip(n, l, u):
+        # loud straight from the voice service: re-encoding every clip with ffmpeg was the slowest
+        # step on the small free server (about 2 s per sentence)
+        clip = os.path.join(j["dir"], f"c{n}.mp3")
+        return bool(u.strip(" .")) and tts(speak_names(u, l.get("src", l["text"])), voice, clip, "+50%")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:                # 4 clips at the same time
+        for i in range(0, len(lines), 8):
+            if time.time() - j.get("seen", time.time()) > 180:
+                # nobody has asked about this video for 3 minutes: stop and free the server.
+                # If the phone comes back it gets "not found" and starts the job again.
+                yt_jobs.pop(jid, None)
+                yt_cache.pop((j["vid"], j["voice"], j.get("style")), None)
+                shutil.rmtree(j["dir"], ignore_errors=True)
+                return
+            part = lines[i:i + 8]
+            src = [l["text"] for l in part]
+            uz = src if lang == "uz" else translate_all(src, lang, lambda f: None)
+            if lang != "uz" and not any(u.strip() for u in uz):
+                raise RuntimeError("Tarjima xizmati javob bermadi. Ilovadan foydalaning yoki keyinroq urinib koʻring.")
+            texts = []
+            for l, u in zip(part, uz):
+                u = use_loanwords(normalize_uz(u), l.get("src", l["text"]))
+                if j.get("style") != "formal":
+                    u = informal_uz(u)
+                texts.append(u)
+            done = list(pool.map(lambda a: make_clip(*a), [(i + k, l, u) for k, (l, u) in enumerate(zip(part, texts))]))
+            for k, (l, u, ok) in enumerate(zip(part, texts, done)):
+                j["lines"].append({"n": i + k, "start": round(l["start"], 2), "end": round(l["end"], 2),
+                                   "src": l.get("src", l["text"]), "uz": u, "audio": ok})
             j["updated"] = time.time()
-        j["progress"] = int(len(j["lines"]) / len(lines) * 100)
+            j["progress"] = int(len(j["lines"]) / len(lines) * 100)
     j.update(state="done", progress=100, message="Tayyor!")
 
 def yt_worker():
@@ -764,8 +774,10 @@ def yt_worker():
         try:
             yt_process(jid)
         except Exception as e:
-            yt_jobs[jid].update(state="error", error=str(e)[:400], message="Xatolik")
-            yt_cache.pop((yt_jobs[jid]["vid"], yt_jobs[jid]["voice"], yt_jobs[jid].get("style")), None)
+            j = yt_jobs.get(jid)
+            if j:
+                j.update(state="error", error=str(e)[:400], message="Xatolik")
+                yt_cache.pop((j["vid"], j["voice"], j.get("style")), None)
 
 def yt_janitor():
     while True:
@@ -780,6 +792,7 @@ def yt_janitor():
 threading.Thread(target=worker, daemon=True).start()
 threading.Thread(target=janitor, daemon=True).start()
 threading.Thread(target=yt_worker, daemon=True).start()
+threading.Thread(target=yt_worker, daemon=True).start()       # two videos can be prepared at once
 threading.Thread(target=yt_janitor, daemon=True).start()
 
 # ---------------------------------------------------------------- API
@@ -922,6 +935,7 @@ def _yt(jid):
 @app.get("/api/yt/{jid}")
 def yt_status(jid: str, since: int = 0):
     j = _yt(jid)
+    j["seen"] = time.time()                     # the phone is still watching this video
     return {"state": j["state"], "progress": j["progress"], "message": j["message"],
             "error": j["error"], "total": j["total"], "lang": j["lang"], "video_id": j["vid"],
             "lines": j["lines"][max(since, 0):]}
