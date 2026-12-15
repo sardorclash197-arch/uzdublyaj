@@ -127,6 +127,52 @@ def looks_broken(src, uz):
         return True
     return len(words) > 4 and len(set(words)) / len(words) < 0.5
 
+# ---------------------------------------------------------------- loanwords (neologisms)
+# English words the translator sometimes leaves as they are -> their accepted Uzbek form
+# (most came into Uzbek through Russian or directly from English).
+LOANWORDS = {
+    "smartphone": "smartfon", "smartphones": "smartfonlar", "phone": "telefon", "laptop": "noutbuk",
+    "notebook": "noutbuk", "computer": "kompyuter", "tablet": "planshet", "online": "onlayn",
+    "offline": "oflayn", "like": "layk", "likes": "layklar", "blogger": "bloger", "bloggers": "blogerlar",
+    "vlog": "vlog", "startup": "startap", "startups": "startaplar", "website": "veb-sayt",
+    "site": "sayt", "email": "imeyl", "e-mail": "imeyl", "gadget": "gadjet", "gadgets": "gadjetlar",
+    "design": "dizayn", "designer": "dizayner", "manager": "menejer", "business": "biznes",
+    "businessman": "biznesmen", "marketing": "marketing", "content": "kontent", "selfie": "selfi",
+    "hashtag": "heshteg", "podcast": "podkast", "streamer": "strimer", "stream": "strim",
+    "influencer": "influenser", "shopping": "shoping", "fast-food": "fastfud", "fastfood": "fastfud",
+    "hot-dog": "hot-dog", "hotdog": "hot-dog", "cheeseburger": "chizburger", "hamburger": "gamburger",
+    "chips": "chips", "cola": "kola", "taxi": "taksi", "bus": "avtobus", "metro": "metro",
+    "football": "futbol", "basketball": "basketbol", "volleyball": "voleybol", "fitness": "fitnes",
+    "server": "server", "browser": "brauzer", "file": "fayl", "files": "fayllar", "password": "parol",
+    "login": "login", "app": "ilova", "apps": "ilovalar", "chat": "chat", "trend": "trend",
+    "trends": "trendlar", "video": "video", "videos": "videolar", "internet": "internet",
+    "wifi": "vay-fay", "wi-fi": "vay-fay", "bluetooth": "blutus", "show": "shou", "talk-show": "tok-shou",
+    "casting": "kasting", "hobby": "xobbi", "weekend": "uikend", "lifehack": "layfxak",
+    "challenge": "chellenj", "meme": "mem", "memes": "memlar", "cyber": "kiber", "robot": "robot",
+    "drone": "dron", "drones": "dronlar", "pizza": "pitsa", "bonus": "bonus", "brand": "brend",
+    "office": "ofis", "boss": "boss", "team": "jamoa", "freelancer": "frilanser", "freelance": "frilans",
+}
+# Uzbek spellings of loanwords: never respelled as English names
+UZ_LOANS = set(LOANWORDS.values()) | {
+    "internet", "kompyuter", "telefon", "televizor", "avtobus", "taksi", "radio", "video", "foto",
+    "sayt", "blog", "bloger", "biznes", "menejer", "marketing", "futbol", "restoran", "kafe", "bank",
+    "ofis", "dizayn", "server", "fayl", "parol", "brauzer", "onlayn", "smartfon", "planshet",
+    "noutbuk", "startap", "kontent", "trend", "selfi", "gadjet", "layk", "chat", "metro", "robot"}
+
+def use_loanwords(uz, src):
+    """Replace English common words left untranslated with their accepted Uzbek loanword form.
+    Names are not touched: a word written with a capital in the English source stays a name."""
+    src_caps = {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z-]*", src or "") if w[:1].isupper()}
+
+    def fix(m):
+        w = m.group(0)
+        low = w.lower()
+        if low not in LOANWORDS or (low in src_caps and low not in (src or "").lower().split()[:1]):
+            return w
+        new = LOANWORDS[low]
+        return new[:1].upper() + new[1:] if w[:1].isupper() else new
+    return re.sub(r"(?<![A-Za-z'ʼʻ-])[A-Za-z][A-Za-z-]*(?![A-Za-z'ʼʻ-])", fix, uz)
+
 # ---------------------------------------------------------------- English names -> Uzbek sound
 # The Uzbek voice reads Latin letters the Uzbek way, so English names are rewritten as they
 # sound before speaking (subtitles keep the real spelling): McDonald's -> Makdonalds.
@@ -170,8 +216,8 @@ def respell_en(word):
     w = w.replace("'", "")
     w = re.sub(r"c(?=[eiy])", "s", w)                    # Bruce, Peace, Cisco
     # silent final e makes the vowel before it long: Mike -> Mayk, Kate -> Keyt, Jones -> Joʻns
-    long_v = lambda prev, v: "u" if v == "u" and prev in "rlj" else \
-        {"a": "ey", "e": "i", "i": "ay", "o": "oʻ", "u": "yu"}[v]
+    long_v = lambda prev, v: "U" if v == "u" and prev in "rlj" else \
+        {"a": "EY", "e": "I", "i": "AY", "o": "Oʻ", "u": "YU"}[v]   # capitals: not changed again below
     w = re.sub(r"(^|[^aeiou])([aeiou])([bcdfgklmnprstvz])e(s?)$",
                lambda m: m.group(1) + long_v(m.group(1), m.group(2)) + m.group(3) + m.group(4), w)
     if len(w) > 3:
@@ -186,6 +232,7 @@ def respell_en(word):
     w = re.sub(r"au$", "oʻ", w) if word.lower().endswith("ow") else w   # Snow -> Snoʻ (English "o" = Uzbek oʻ)
     w = re.sub(r"ey$|(?<=[^aeiou])y$", "i", w)
     w = re.sub(r"([bdfgklmnprstvz])\1", r"\1", w)        # double letters -> single
+    w = w.lower()
     return w[:1].upper() + w[1:] if w else word
 
 def sound_of(word):
@@ -207,6 +254,8 @@ def speak_names(uz, src):
     def fix(m):
         tok = m.group(0)
         low = norm(tok)
+        if low in UZ_LOANS:
+            return tok                                   # Uzbek loanword (internet, kompyuter...)
         best = ""
         for n in names:                                  # longest known name at the start of the word
             if low.startswith(n) and len(n) > len(best):
@@ -465,7 +514,7 @@ def process(jid):
 
     p = stage(40, 65, "Tarjima qilinmoqda…")
     uz = translate_all([s["text"] for s in segs], lang, p)
-    uz_lines = [normalize_uz(u) for u in uz]
+    uz_lines = [use_loanwords(normalize_uz(u), sg["text"]) for u, sg in zip(uz, segs)]
 
     p = stage(65, 90, "Oʻzbekcha ovoz yaratilmoqda…")
     spoken = [speak_names(u, s["text"]) for s, u in zip(segs, uz_lines)]
@@ -610,7 +659,7 @@ def yt_process(jid):
             raise RuntimeError("Tarjima xizmati javob bermadi. Ilovadan foydalaning yoki keyinroq urinib koʻring.")
         for k, (l, u) in enumerate(zip(part, uz)):
             n = i + k
-            u = normalize_uz(u)
+            u = use_loanwords(normalize_uz(u), l.get("src", l["text"]))
             raw, clip = os.path.join(j["dir"], f"r{n}.mp3"), os.path.join(j["dir"], f"c{n}.mp3")
             ok = bool(u.strip(" .")) and tts(speak_names(u, l.get("src", l["text"])), voice, raw)
             if ok:
