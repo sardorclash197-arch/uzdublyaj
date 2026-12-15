@@ -212,6 +212,39 @@ async function startYt(url) {
   url = (url || "").trim();
   if (!url) { alert("YouTube havolasini kiriting."); return; }
   $("#ytGo").disabled = true;
+  // Translate on the phone in small batches: if Google refuses one batch (too many requests),
+  // only that batch is tried again after a pause, and lines that came back empty are retried,
+  // so no part of a long video is left untranslated.
+  async function translateAll(texts, lang) {
+    const out = new Array(texts.length).fill("");
+    const pause = ms => new Promise(z => setTimeout(z, ms));
+    const B = 40;
+    for (let i = 0; i < texts.length; i += B) {
+      $("#ytGo").textContent = "Tarjima qilinmoqda… " + Math.round(i / texts.length * 100) + "%";
+      const part = texts.slice(i, i + B);
+      for (let a = 0; a < 4; a++) {
+        let t = null;
+        try { t = await nativeCall(cb => window.UzNative.translate(JSON.stringify(part), lang, cb)); } catch (e) {}
+        if (t && t.ok && t.lines) {
+          t.lines.forEach((x, k) => { if (x && x.trim() && k < part.length) out[i + k] = x; });
+          if (part.every((_, k) => out[i + k] || !part[k].trim())) break;
+        }
+        await pause(1500 * (a + 1));
+      }
+    }
+    for (let a = 0; a < 2; a++) {                       // lines still empty: one by one
+      const miss = texts.map((x, i) => i).filter(i => !out[i] && texts[i].trim());
+      if (!miss.length) break;
+      for (const i of miss) {
+        let t = null;
+        try { t = await nativeCall(cb => window.UzNative.translate(JSON.stringify([texts[i]]), lang, cb)); } catch (e) {}
+        if (t && t.ok && t.lines && t.lines[0]) out[i] = t.lines[0];
+        await pause(300);
+      }
+    }
+    return { ok: out.some(x => x), lines: out };
+  }
+
   const fd = new FormData();
   fd.append("url", url);
   fd.append("voice", document.querySelector("input[name=ytvoice]:checked").value);
@@ -230,7 +263,7 @@ async function startYt(url) {
       try {
         const mf = new FormData(); mf.append("captions", JSON.stringify(payload));
         const m = await (await fetch("api/yt/merge", { method: "POST", body: mf })).json();
-        const t = await nativeCall(cb => window.UzNative.translate(JSON.stringify(m.lines.map(l => l.text)), c.lang, cb));
+        const t = await translateAll(m.lines.map(l => l.text), c.lang);
         if (t.ok && t.lines.some(x => x && x.trim())) {
           payload = { lang: "uz", merged: true, snippets: m.lines.map((l, i) => ({
             start: l.start, end: l.end, dur: l.end - l.start, text: t.lines[i] || "", src: l.text })) };
