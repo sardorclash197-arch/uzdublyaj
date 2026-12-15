@@ -137,16 +137,16 @@ NAME_SOUNDS = {
     "netflix": "Netfliks", "amazon": "Amazon", "coca-cola": "Koka-Kola", "pepsi": "Pepsi",
     "kfc": "Key-Ef-Si", "nike": "Nayk", "adidas": "Adidas", "playstation": "Pleysteyshn",
     "xbox": "Iksboks", "starbucks": "Starbaks", "burger": "Burger", "king": "King", "pizza": "Pitsa",
-    "hut": "Xat", "walmart": "Volmart", "snickers": "Snikers", "nutella": "Nutella", "hot": "Xot",
+    "hut": "Hat", "walmart": "Volmart", "snickers": "Snikers", "nutella": "Nutella", "hot": "Hot",
     "pocket": "Poket", "pockets": "Pokets", "chatgpt": "Chat-Ji-Pi-Ti", "openai": "Open-Ey-Ay",
     "twitter": "Tvitter", "elon": "Ilon", "musk": "Mask", "steve": "Stiv", "jobs": "Jobs",
     "bill": "Bill", "gates": "Geyts", "michael": "Maykl", "john": "Jon", "james": "Jeyms",
     "david": "Deyvid", "mark": "Mark", "jack": "Jek", "mike": "Mayk", "chris": "Kris",
     "kevin": "Kevin", "brian": "Brayan", "ryan": "Rayan", "jessica": "Jessika", "sarah": "Sera",
     "emma": "Emma", "olivia": "Oliviya", "sophia": "Sofiya", "charlie": "Charli", "george": "Jorj",
-    "joe": "Jo", "jason": "Jeyson", "justin": "Jastin", "taylor": "Teylor", "smith": "Smit",
+    "joe": "Joʻ", "jason": "Jeyson", "justin": "Jastin", "taylor": "Teylor", "smith": "Smit",
     "johnson": "Jonson", "williams": "Uilyams", "william": "Uilyam", "brown": "Braun",
-    "jones": "Jouns", "donald": "Donald", "trump": "Tramp", "biden": "Bayden", "obama": "Obama",
+    "jones": "Joʻns", "donald": "Donald", "trump": "Tramp", "biden": "Bayden", "obama": "Oʻbama",
     "harry": "Harri", "potter": "Potter", "spider-man": "Spayder-Men", "batman": "Betmen",
     "superman": "Supermen", "marvel": "Marvel", "disney": "Dizni", "mickey": "Mikki",
     "mrbeast": "Mister Bist", "minecraft": "Maynkraft", "fortnite": "Fortnayt", "roblox": "Roblox",
@@ -155,11 +155,11 @@ NAME_SOUNDS = {
     "zoom": "Zum", "telegram": "Telegram", "excel": "Eksel", "powerpoint": "Pauerpoynt",
     "lamborghini": "Lamborgini", "ferrari": "Ferrari", "toyota": "Toyota", "bmw": "Bi-Em-Dablyu",
     "mercedes": "Mersedes", "nvidia": "Envidiya", "intel": "Intel", "tesla": "Tesla",
-    "samsung": "Samsung", "new": "Nyu", "york": "York", "hollywood": "Gollivud", "nasa": "Nasa",
-    "ai": "Ey-Ay", "usa": "Yu-Es-Ey", "ceo": "Si-I-O", "ok": "Okey", "okay": "Okey",
+    "samsung": "Samsung", "new": "Nyu", "york": "York", "hollywood": "Hollivud", "nasa": "Nasa",
+    "ai": "Ey-Ay", "usa": "Yu-Es-Ey", "ceo": "Si-I-Oʻ", "ok": "Oʻkey", "okay": "Oʻkey",
 }
 LETTER_SOUNDS = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-    ["Ey", "Bi", "Si", "Di", "I", "Ef", "Ji", "Eych", "Ay", "Jey", "Key", "El", "Em", "En", "Ou",
+    ["Ey", "Bi", "Si", "Di", "I", "Ef", "Ji", "Eych", "Ay", "Jey", "Key", "El", "Em", "En", "Oʻ",
      "Pi", "Kyu", "Ar", "Es", "Ti", "Yu", "Vi", "Dablyu", "Eks", "Vay", "Zi"]))
 
 def respell_en(word):
@@ -169,20 +169,21 @@ def respell_en(word):
         w = w[:-2] + "s"
     w = w.replace("'", "")
     w = re.sub(r"c(?=[eiy])", "s", w)                    # Bruce, Peace, Cisco
-    # silent final e makes the vowel before it long: Mike -> Mayk, Kate -> Keyt, Jones -> Jouns
+    # silent final e makes the vowel before it long: Mike -> Mayk, Kate -> Keyt, Jones -> Joʻns
     long_v = lambda prev, v: "u" if v == "u" and prev in "rlj" else \
-        {"a": "ey", "e": "i", "i": "ay", "o": "ou", "u": "yu"}[v]
+        {"a": "ey", "e": "i", "i": "ay", "o": "oʻ", "u": "yu"}[v]
     w = re.sub(r"(^|[^aeiou])([aeiou])([bcdfgklmnprstvz])e(s?)$",
                lambda m: m.group(1) + long_v(m.group(1), m.group(2)) + m.group(3) + m.group(4), w)
     if len(w) > 3:
         w = re.sub(r"(?<=[^aeiou])e(s?)$", r"\1", w)    # other silent final e: Peace -> Pis
     pairs = [("tion", "shn"), ("sion", "jn"), ("igh", "ay"), ("ph", "f"), ("th", "t"),
              ("ck", "k"), ("qu", "kv"), ("wh", "v"), ("gh", ""), ("ee", "i"), ("ea", "i"),
-             ("oo", "u"), ("ou", "au"), ("ow", "au"), ("aw", "o"), ("au", "o"), ("oa", "ou"),
+             ("oo", "u"), ("ou", "au"), ("ow", "au"), ("aw", "o"), ("au", "o"), ("oa", "oʻ"),
              ("ai", "ey"), ("ay", "ey"), ("x", "ks"), ("w", "v")]
     table = dict(pairs)                                   # one pass: a result is never re-replaced
     w = re.sub("|".join(re.escape(a) for a, _ in pairs), lambda m: table[m.group(0)], w)
     w = re.sub(r"c(?!h)", "k", w)                         # keep "ch" (Chicago -> Chikago)
+    w = re.sub(r"au$", "oʻ", w) if word.lower().endswith("ow") else w   # Snow -> Snoʻ (English "o" = Uzbek oʻ)
     w = re.sub(r"ey$|(?<=[^aeiou])y$", "i", w)
     w = re.sub(r"([bdfgklmnprstvz])\1", r"\1", w)        # double letters -> single
     return w[:1].upper() + w[1:] if w else word
