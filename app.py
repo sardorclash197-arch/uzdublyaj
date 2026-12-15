@@ -107,11 +107,19 @@ def restore_names(src, uz):
     """If a protected name vanished in translation, report it (kept for the log)."""
     return [k for k in KEEP if re.search(r"\b" + re.escape(k) + r"\b", src) and k.lower() not in uz.lower()]
 
+MONTHS = "yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentyabr|oktyabr|noyabr|dekabr"
+
 def normalize_uz(t):
     t = t.replace("`", "'").replace("‘", "'").replace("’", "'")
     t = re.sub(r"([GgOo])'", "\\1ʻ", t).replace("'", "ʼ")
     t = t.replace("%", " foiz").replace("$", " dollar").replace("€", " yevro").replace("&", " va ")
     t = re.sub(r"(\d)[ ,](?=\d{3}\b)", r"\1", t)
+    # dates: Uzbek reads the day as an ordinal ("29-sentyabr" = yigirma toʻqqizinchi sentyabr)
+    t = re.sub(r"(\d+)[-‑–]?(?:inchi|nchi|chi)\b\s*", r"\1-", t)          # "29-chi", "29chi" -> "29-"
+    t = re.sub(r"\b(" + MONTHS + r")([a-zʻʼ]*)\s+(\d{1,2})\b(?![-\d])", r"\3-\1\2", t, flags=re.I)  # "sentyabr 29" -> "29-sentyabr"
+    t = re.sub(r"\b(\d{1,2})\s+(?=(?:" + MONTHS + r")[a-zʻʼ]*\b)", r"\1-", t, flags=re.I)        # "29 sentyabr" -> "29-sentyabr"
+    t = re.sub(r"\b(1\d{3}|20\d{2})\s+(?=yil|asr)", r"\1-", t)                 # "2026 yil" -> "2026-yil"
+    t = re.sub(r"--+", "-", t)
     # "2009-yilda", "5-sinf": a number before a hyphen is an ordinal (toʻqqizinchi yilda, beshinchi sinf)
     t = re.sub(r"(\d+)-(?=[A-Za-zʻʼ])", lambda m: (lambda w: w + ("nchi" if w[-1] in "aeiou" else "inchi"))
                (num_uz(int(m.group(1)))) + " ", t)
