@@ -118,7 +118,14 @@ def normalize_uz(t):
     t = re.sub(r"(\d+)[-‑–]?(?:inchi|nchi|chi)\b\s*", r"\1-", t)          # "29-chi", "29chi" -> "29-"
     t = re.sub(r"\b(" + MONTHS + r")([a-zʻʼ]*)\s+(\d{1,2})\b(?![-\d])", r"\3-\1\2", t, flags=re.I)  # "sentyabr 29" -> "29-sentyabr"
     t = re.sub(r"\b(\d{1,2})\s+(?=(?:" + MONTHS + r")[a-zʻʼ]*\b)", r"\1-", t, flags=re.I)        # "29 sentyabr" -> "29-sentyabr"
-    t = re.sub(r"\b(1\d{3}|20\d{2})\s+(?=yil|asr)", r"\1-", t)                 # "2026 yil" -> "2026-yil"
+    # "1990s" left in English -> "1990-yillar" ("1990s yillarda", "1990s da" -> "1990-yillarda")
+    t = re.sub(r"\b(\d{2,4})[ʼ']?s(?:\s+yillar|\s*-?(?=(?:da|ga|ni|dan|ning|gacha)\b))?", r"\1-yillar", t)
+    t = re.sub(r"\b(1\d{3}|20\d{2})\s+(?=yil|asr)", r"\1-", t)              # "2026 yil", "1990 yillarda"
+    t = re.sub(r"\b(\d0)\s+(?=yillar)", r"\1-", t)                             # "90 yillarda" (not "10 yil oldin")
+    t = re.sub(r"\b(\d{1,2})\s+(?=asr)", r"\1-", t)                            # "20 asrda"
+    t = re.sub(r"\b(XVIII|XVII|XIX|XXI|XX|XV|XVI|XIV)\s*-?\s*(?=asr)",
+               lambda m: {"XIV": "14", "XV": "15", "XVI": "16", "XVII": "17", "XVIII": "18",
+                          "XIX": "19", "XX": "20", "XXI": "21"}[m.group(1)] + "-", t)   # "XX asr"
     t = re.sub(r"--+", "-", t)
     # "2009-yilda", "5-sinf": a number before a hyphen is an ordinal (toʻqqizinchi yilda, beshinchi sinf)
     t = re.sub(r"(\d+)-(?=[A-Za-zʻʼ])", lambda m: (lambda w: w + ("nchi" if w[-1] in "aeiou" else "inchi"))
@@ -295,6 +302,170 @@ def sound_of(word):
         return "-".join(LETTER_SOUNDS[c] for c in word)
     return respell_en(word)
 
+# ---------------------------------------------------------------- passive -> active
+# "The house was built by my father" comes out of Google as bookish Uzbek
+# ("Uy otam tomonidan qurilgan"). People say "Uyni otam qurgan", so before translation
+# a passive with "by ..." is turned around: "My father built the house".
+IRREG = {  # participle: (past, base)
+ "built": ("built", "build"), "made": ("made", "make"), "written": ("wrote", "write"), "eaten": ("ate", "eat"),
+ "given": ("gave", "give"), "taken": ("took", "take"), "seen": ("saw", "see"), "done": ("did", "do"),
+ "found": ("found", "find"), "bought": ("bought", "buy"), "sold": ("sold", "sell"), "told": ("told", "tell"),
+ "said": ("said", "say"), "known": ("knew", "know"), "chosen": ("chose", "choose"), "driven": ("drove", "drive"),
+ "broken": ("broke", "break"), "stolen": ("stole", "steal"), "caught": ("caught", "catch"), "taught": ("taught", "teach"),
+ "brought": ("brought", "bring"), "thought": ("thought", "think"), "held": ("held", "hold"), "kept": ("kept", "keep"),
+ "left": ("left", "leave"), "lost": ("lost", "lose"), "paid": ("paid", "pay"), "sent": ("sent", "send"),
+ "spent": ("spent", "spend"), "won": ("won", "win"), "beaten": ("beat", "beat"), "bitten": ("bit", "bite"),
+ "hidden": ("hid", "hide"), "shot": ("shot", "shoot"), "hit": ("hit", "hit"), "cut": ("cut", "cut"), "put": ("put", "put"),
+ "read": ("read", "read"), "run": ("ran", "run"), "shown": ("showed", "show"), "sung": ("sang", "sing"),
+ "spoken": ("spoke", "speak"), "drawn": ("drew", "draw"), "drunk": ("drank", "drink"), "forgotten": ("forgot", "forget"),
+ "led": ("led", "lead"), "met": ("met", "meet"), "heard": ("heard", "hear"), "understood": ("understood", "understand"),
+ "fed": ("fed", "feed"), "grown": ("grew", "grow"), "thrown": ("threw", "throw"), "worn": ("wore", "wear"),
+ "torn": ("tore", "tear"), "woken": ("woke", "wake"), "begun": ("began", "begin"), "set": ("set", "set"),
+ "struck": ("struck", "strike"), "sought": ("sought", "seek"), "fought": ("fought", "fight"), "ridden": ("rode", "ride"),
+ "invented": ("invented", "invent"), "founded": ("founded", "found"),
+}
+SUBJ2OBJ = {"i": "me", "he": "him", "she": "her", "we": "us", "they": "them", "who": "whom"}
+OBJ2SUBJ = {"me": "I", "him": "he", "her": "she", "us": "we", "them": "they"}
+PASSIVE = re.compile(
+    r"(?P<pre>^|[,;:]\s+|\b(?:and|but|so|because|that|when|after|before|if)\s+)"
+    r"(?P<obj>(?:[A-Za-z0-9'’-]+\s+){0,5}?[A-Za-z0-9'’-]+)\s+"
+    r"(?P<aux>was|were|is|are|has been|have been|had been|will be)\s+(?:(?P<adv>just|already|also|first|finally)\s+)?"
+    r"(?P<verb>[a-z]+(?:ed|en|n|t)|" + "|".join(IRREG) + r")\s+by\s+"
+    r"(?P<agent>(?:[A-Za-z0-9'’-]+\s+){0,4}?[A-Za-z0-9'’-]+?)"
+    r"(?P<post>(?=\s+(?:in|on|at|to|into|about|as|for|with|during|after|before|yesterday|last|from|because|when|and)\b)|\s*[,.!?;:]|\s*$)",
+    re.I)
+BAD_OBJ = {"it", "there", "this", "that", "what", "which"}   # too vague to move safely ("which" handled below)
+
+def _forms(p):
+    low = p.lower()
+    if low in IRREG:
+        return IRREG[low]
+    if low.endswith("ied"):
+        return low, low[:-3] + "y"
+    if low.endswith("ed"):
+        base = low[:-2] if not low.endswith(("ated", "ized", "ised", "oved", "ived", "aved", "ured", "used", "osed", "iked", "aked")) else low[:-1]
+        if len(base) > 2 and base[-1] == base[-2] and base[-1] not in "lsz":
+            base = base[:-1]
+        return low, base
+    return None
+
+NOT_PASSIVE = set("""tired bored interested excited worried scared surprised married born shocked amazed
+pleased disappointed annoyed confused frightened satisfied impressed terrified exhausted""".split())
+NOT_AGENT = set("""evening morning night noon midnight now then tomorrow today far myself yourself himself
+herself themselves itself chance mistake accident hand car bus train plane phone email mail heart""".split())
+PLURAL_WORDS = {"people", "children", "men", "women", "police", "kids", "fans", "viewers", "students"}
+
+def _rel(m):
+    f = _forms(m.group("verb"))
+    agent, aux = m.group("agent"), m.group("aux").lower()
+    if not f or m.group("verb").lower() in NOT_PASSIVE or agent.lower().split()[0] in NOT_AGENT:
+        return m.group(0)
+    ag = OBJ2SUBJ.get(agent.lower(), agent)
+    rel = "whom" if m.group("rel").lower() == "who" else m.group("rel")
+    if aux in ("was", "were"):
+        vp = f[0]
+    elif aux in ("is", "are"):
+        vp = f[1] if ag.lower() in ("i", "you", "we", "they") else f[1] + "s"
+    else:
+        vp = ("have " if ag.lower() in ("i", "you", "we", "they") else "has ") + m.group("verb").lower()
+    return f"{rel} {ag} {vp}"
+
+def passive_to_active(t):
+    t = re.sub(r"\b(?P<rel>which|that|who)\s+(?P<aux>was|were|is|are|has been|have been)\s+"
+               r"(?P<verb>[a-z]+(?:ed|en|n|t)|" + "|".join(IRREG) + r")\s+by\s+"
+               r"(?P<agent>(?:[A-Za-z0-9'’-]+\s+){0,3}?[A-Za-z0-9'’-]+?)(?=\s+(?:is|are|was|were|has|have|in|on|at)\b|\s*[,.!?;:]|\s*$)",
+               lambda m: _rel(m), t, flags=re.I)
+    def one(m):
+        f = _forms(m.group("verb"))
+        obj, agent, aux = m.group("obj").strip(), m.group("agent").strip(), m.group("aux").lower()
+        if m.group("verb").lower() in NOT_PASSIVE or agent.lower().split()[0] in NOT_AGENT \
+                or agent.lower().split()[-1] in NOT_AGENT:
+            return m.group(0)
+        if not f or obj.lower().split()[-1] in ("which", "who", "that") and len(obj.split()) > 1:
+            return m.group(0)
+        past, base = f
+        o_words = obj.split()
+        if o_words[0].lower() in ("which", "who", "that") and len(o_words) == 1:
+            subj_first = True                     # "...which was built by my dad" -> "which my dad built"
+        else:
+            subj_first = False
+            if obj.lower() in BAD_OBJ:
+                return m.group(0)
+        ag = OBJ2SUBJ.get(agent.lower(), agent)
+        plural = ag.lower() in ("i", "you", "we", "they") or ag.lower().split()[-1] in PLURAL_WORDS \
+            or (ag.lower().endswith("s") and not ag.lower().endswith("ss"))
+        adv = (m.group("adv") + " ") if m.group("adv") else ""
+        if aux in ("was", "were"):
+            vp = adv + past
+        elif aux in ("is", "are"):
+            vp = adv + (base if plural else (base + "es" if base.endswith(("s", "sh", "ch", "x", "o")) else
+                                             base[:-1] + "ies" if base.endswith("y") and base[-2:-1] not in "aeiou" else base + "s"))
+        elif aux == "will be":
+            vp = "will " + adv + base
+        elif aux == "had been":
+            vp = "had " + adv + (IRREG.get(m.group("verb").lower(), (None,))[0] and m.group("verb").lower() or past)
+        else:
+            vp = ("have " if plural else "has ") + adv + m.group("verb").lower()
+        if subj_first:
+            return f'{m.group("pre")}{obj} {ag} {vp}{m.group("post")}'
+        ob = SUBJ2OBJ.get(obj.lower(), obj)
+        if ob == obj and m.group("pre") == "" and obj[:1].isupper() and o_words[0].lower() in ("the", "a", "an", "my", "our", "this", "that", "his", "her", "their", "your"):
+            ob = obj[:1].lower() + obj[1:]
+        if ag[:1].islower() and m.group("pre") == "":
+            ag = ag[:1].upper() + ag[1:]
+        return f'{m.group("pre")}{ag} {vp} {ob}{m.group("post")}'
+    try:
+        return PASSIVE.sub(one, t)
+    except Exception:
+        return t
+
+# ---------------------------------------------------------------- names are not translated
+# Google translates proper nouns that are also ordinary words ("Game Store" -> oʻyin doʻkoni,
+# "Apple" -> olma). Before translation every name in the English line is written the Uzbek way
+# (as it sounds), so the translator sees an unknown word and leaves it alone.
+NOT_NAMES = set("""i i'm i'll i've i'd mr mrs ms dr st god okay ok
+monday tuesday wednesday thursday friday saturday sunday january february march april may june july
+august september october november december english russian uzbek american british french german
+spanish chinese japanese korean italian turkish arabic christmas easter internet tv""".split())
+RESPELLED = set()            # names already written the Uzbek way: never respelled a second time
+
+def _cap_word(w):
+    return w[:1].isupper() and not re.fullmatch(r"[A-Z0-9'’-]+", w)   # Capitalized, but not NASA
+
+def protect_names(texts):
+    """texts: the English lines of one video. Returns them with names in Uzbek spelling."""
+    word = r"[A-Za-z][A-Za-z'’]*"
+    mid = set()                                      # capitalized somewhere in mid-sentence
+    for t in texts:
+        for m in re.finditer(word, t):
+            before = t[:m.start()].rstrip()
+            if before and before[-1] not in ".!?:\"“" and _cap_word(m.group()):
+                mid.add(m.group().lower().replace("’", "'"))
+    known = {k for k in NAME_SOUNDS} | {k.lower() for k in KEEP}
+
+    def fix(t):
+        def one(m):
+            w = m.group()
+            low = w.lower().replace("’", "'")
+            base = re.sub(r"'s$", "", low)
+            if not _cap_word(w) or low in NOT_NAMES or base in NOT_NAMES:
+                return w
+            before = t[:m.start()].rstrip()
+            start = not before or before[-1] in ".!?:\"“"
+            if start and low not in mid and low not in known and base not in known:
+                return w                              # "The", "Game" at the start of a sentence
+            parts = re.findall(r"[A-Z][a-z'’]*|[a-z'’]+", w)   # GameStop -> Game + Stop
+            if low in NAME_SOUNDS or len(parts) < 2:
+                new = sound_of(w)
+            else:
+                new = parts[0] and sound_of(parts[0]) + "".join(sound_of(p).lower() for p in parts[1:])
+            RESPELLED.add(new.lower().replace("ʼ", "'"))
+            return new
+        return re.sub(word, one, t)
+    if len(RESPELLED) > 20000:
+        RESPELLED.clear()
+    return [fix(t) for t in texts]
+
 def speak_names(uz, src):
     """Spoken copy of an Uzbek line: English names that the translation kept from the source
     (or known brands) are rewritten as they sound. Uzbek suffixes stay: McDonald'sga -> Makdonaldsga."""
@@ -302,6 +473,7 @@ def speak_names(uz, src):
     names = {norm(w) for w in re.findall(r"[A-Za-z][A-Za-z'’ʼ-]*", src or "")
              if any(c.isupper() for c in w)}
     names |= {k for k in NAME_SOUNDS if "'" in k or k.isalpha()}
+    names -= RESPELLED                                   # already written as it sounds
 
     def fix(m):
         tok = m.group(0)
@@ -759,7 +931,9 @@ def yt_process(jid):
                 return
             part = lines[i:i + 8]
             src = [l["text"] for l in part]
-            uz = src if lang == "uz" else translate_all(src, lang, lambda f: None)
+            uz = src if lang == "uz" else translate_all(protect_names([passive_to_active(x) for x in src])
+                                                        if lang == "en" else src,
+                                                        lang, lambda f: None)
             if lang != "uz" and not any(u.strip() for u in uz):
                 raise RuntimeError("Tarjima xizmati javob bermadi. Ilovadan foydalaning yoki keyinroq urinib koʻring.")
             texts = []
@@ -909,8 +1083,11 @@ def yt_merge(captions: str = Form(...)):
     """Phone app: join caption pieces into sentences before it translates them."""
     snips, lang, _ = parse_phone_captions(captions)
     lines = merge_lines(snips)
+    texts = [fix_names(l["text"]) for l in lines]
+    if lang.startswith("en"):
+        texts = protect_names([passive_to_active(t) for t in texts])
     return {"lang": lang, "lines": [{"start": round(l["start"], 2), "end": round(l["end"], 2),
-                                     "text": fix_names(l["text"])} for l in lines]}
+                                     "text": t} for l, t in zip(lines, texts)]}
 
 @app.post("/api/yt")
 def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = Form(""),
