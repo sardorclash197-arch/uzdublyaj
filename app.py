@@ -112,6 +112,9 @@ def normalize_uz(t):
     t = re.sub(r"([GgOo])'", "\\1ʻ", t).replace("'", "ʼ")
     t = t.replace("%", " foiz").replace("$", " dollar").replace("€", " yevro").replace("&", " va ")
     t = re.sub(r"(\d)[ ,](?=\d{3}\b)", r"\1", t)
+    # "2009-yilda", "5-sinf": a number before a hyphen is an ordinal (toʻqqizinchi yilda, beshinchi sinf)
+    t = re.sub(r"(\d+)-(?=[A-Za-zʻʼ])", lambda m: (lambda w: w + ("nchi" if w[-1] in "aeiou" else "inchi"))
+               (num_uz(int(m.group(1)))) + " ", t)
     t = re.sub(r"\d+", lambda m: num_uz(int(m.group())), t)
     t = re.sub(r"\s+([,.!?])", r"\1", t)
     t = re.sub(r"\s+", " ", t).strip()
@@ -126,6 +129,47 @@ def looks_broken(src, uz):
     if len(words) > 3 * len(src.split()) + 4:
         return True
     return len(words) > 4 and len(set(words)) / len(words) < 0.5
+
+# ---------------------------------------------------------------- everyday (informal) style
+# Google Translate writes formal, bookish Uzbek ("vafot etdi"). YouTube videos are mostly
+# casual speech, so in the everyday style bookish words become the ones people say.
+# Verb stems: the suffix after the stem is kept (vafot etdi -> oʻldi, vafot etgan -> oʻlgan).
+INFORMAL_STEMS = [
+    ("vafot et", "oʻl"), ("hayotdan koʻz yum", "oʻl"), ("ishtirok et", "qatnash"),
+    ("amalga oshir", "qil"), ("muloqot qil", "gaplash"), ("suhbatlash", "gaplash"),
+    ("tashrif buyur", "kel"), ("taqdim et", "koʻrsat"), ("harakat qil", "urin"),
+    ("qaror qabul qil", "qaror qil"), ("xarid qil", "sotib ol"), ("tavsiya et", "maslahat ber"),
+    ("eʼtibor qarat", "eʼtibor ber"), ("hayratlan", "hayron qol"), ("yordam koʻrsat", "yordam ber"),
+    ("tamaddi qil", "yengil ovqatlan"),
+]
+# Whole words and set phrases
+INFORMAL_WORDS = [
+    ("assalomu alaykum", "salom"), ("tashakkur", "rahmat"), ("nihoyatda", "juda"),
+    ("gʻoyat", "juda"), ("gʻoyatda", "juda"), ("mutlaqo", "umuman"), ("binobarin", "shuning uchun"),
+    ("mazkur", "bu"), ("ushbu", "bu"), ("hamda", "va"), ("biroq", "lekin"), ("zero", "chunki"),
+    ("farzandlar", "bolalar"), ("farzandim", "bolam"), ("farzandlarim", "bolalarim"),
+    ("tanovul qildi", "yedi"), ("tanovul qilgan", "yegan"), ("tanovul qiladi", "yeydi"),
+    ("tanovul qilish", "yeyish"), ("tanovul qiling", "yeng"), ("istiqomat qiladi", "yashaydi"),
+    ("istiqomat qilgan", "yashagan"), ("istiqomat qildi", "yashadi"), ("istiqomat qilaman", "yashayman"),
+    ("istiqomat qilamiz", "yashaymiz"), ("murojaat qildi", "soʻradi"), ("murojaat qiling", "soʻrang"),
+    ("ajoyib tarzda", "zoʻr"), ("aytib oʻtish joizki", "aytish kerakki"), ("shuni taʼkidlash kerakki", "aytish kerakki"),
+    ("koʻrib chiqamiz", "koʻramiz"), ("koʻrib chiqaylik", "koʻraylik"), ("hurmatli tomoshabinlar", "aziz doʻstlar"),
+]
+
+def _keep_case(old, new):
+    return new[:1].upper() + new[1:] if old[:1].isupper() else new
+
+def informal_uz(t):
+    """Everyday spoken Uzbek instead of formal written Uzbek (words and verb stems only)."""
+    for f, i in INFORMAL_WORDS:
+        t = re.sub(r"(?<![\wʻʼ])" + re.escape(f) + r"(?![\wʻʼ])",
+                   lambda m, i=i: _keep_case(m.group(0), i), t, flags=re.I)
+    for f, i in INFORMAL_STEMS:
+        if f == i:
+            continue
+        t = re.sub(r"(?<![\wʻʼ])" + re.escape(f) + r"(?=[\wʻʼ]*)",
+                   lambda m, i=i: _keep_case(m.group(0), i), t, flags=re.I)
+    return t
 
 # ---------------------------------------------------------------- loanwords (neologisms)
 # English words the translator sometimes leaves as they are -> their accepted Uzbek form
@@ -515,6 +559,8 @@ def process(jid):
     p = stage(40, 65, "Tarjima qilinmoqda…")
     uz = translate_all([s["text"] for s in segs], lang, p)
     uz_lines = [use_loanwords(normalize_uz(u), sg["text"]) for u, sg in zip(uz, segs)]
+    if j.get("style") != "formal":
+        uz_lines = [informal_uz(u) for u in uz_lines]
 
     p = stage(65, 90, "Oʻzbekcha ovoz yaratilmoqda…")
     spoken = [speak_names(u, s["text"]) for s, u in zip(segs, uz_lines)]
@@ -660,6 +706,8 @@ def yt_process(jid):
         for k, (l, u) in enumerate(zip(part, uz)):
             n = i + k
             u = use_loanwords(normalize_uz(u), l.get("src", l["text"]))
+            if j.get("style") != "formal":
+                u = informal_uz(u)
             raw, clip = os.path.join(j["dir"], f"r{n}.mp3"), os.path.join(j["dir"], f"c{n}.mp3")
             ok = bool(u.strip(" .")) and tts(speak_names(u, l.get("src", l["text"])), voice, raw)
             if ok:
@@ -682,7 +730,7 @@ def yt_worker():
             yt_process(jid)
         except Exception as e:
             yt_jobs[jid].update(state="error", error=str(e)[:400], message="Xatolik")
-            yt_cache.pop((yt_jobs[jid]["vid"], yt_jobs[jid]["voice"]), None)
+            yt_cache.pop((yt_jobs[jid]["vid"], yt_jobs[jid]["voice"], yt_jobs[jid].get("style")), None)
 
 def yt_janitor():
     while True:
@@ -692,7 +740,7 @@ def yt_janitor():
             if j["updated"] < cutoff and j["state"] in ("done", "error"):
                 shutil.rmtree(j["dir"], ignore_errors=True)
                 yt_jobs.pop(jid, None)
-                yt_cache.pop((j["vid"], j["voice"]), None)
+                yt_cache.pop((j["vid"], j["voice"], j.get("style")), None)
 
 threading.Thread(target=worker, daemon=True).start()
 threading.Thread(target=janitor, daemon=True).start()
@@ -809,13 +857,15 @@ def yt_merge(captions: str = Form(...)):
                                      "text": fix_names(l["text"])} for l in lines]}
 
 @app.post("/api/yt")
-def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = Form("")):
+def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = Form(""),
+             style: str = Form("informal")):
     vid = yt_id(url)
     if not vid:
         raise HTTPException(400, "Bu YouTube havolasi emas.")
     voice = "woman" if voice == "woman" else "man"
+    style = "formal" if style == "formal" else "informal"
     caps = parse_phone_captions(captions) if captions else None
-    old = yt_cache.get((vid, voice))
+    old = yt_cache.get((vid, voice, style))
     if old and old in yt_jobs and yt_jobs[old]["state"] != "error":
         return {"job_id": old, "video_id": vid}
     jid = uuid.uuid4().hex[:12]
@@ -823,8 +873,8 @@ def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = For
     os.makedirs(jdir)
     yt_jobs[jid] = {"dir": jdir, "vid": vid, "voice": voice, "state": "queued", "progress": 0,
                     "message": "Navbatda…", "error": None, "lines": [], "total": None,
-                    "lang": None, "updated": time.time(), "captions": caps}
-    yt_cache[(vid, voice)] = jid
+                    "lang": None, "updated": time.time(), "captions": caps, "style": style}
+    yt_cache[(vid, voice, style)] = jid
     yt_queue.put(jid)
     return {"job_id": jid, "video_id": vid}
 
