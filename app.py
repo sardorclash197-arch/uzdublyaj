@@ -1,0 +1,685 @@
+"""
+Uzbek video dubbing engine (Hugging Face Space, CPU).
+
+Endpoints used by the phone app (file mode):
+  POST /api/jobs            (multipart: file=<video>, voice=auto|man|woman)  -> {"job_id": ...}
+  GET  /api/jobs/{id}       -> {"state", "progress", "message", "error"}
+  GET  /api/jobs/{id}/video -> dubbed .mp4
+  GET  /api/jobs/{id}/srt   -> Uzbek subtitles
+  GET  /                    -> simple test page
+"""
+from typing import Optional
+import asyncio, os, queue, re, shutil, subprocess, threading, time, uuid, json
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+WORK = os.environ.get("WORK_DIR", "/tmp/jobs")
+MAX_MB = 200
+MAX_MINUTES = 15
+KEEP_HOURS = 3
+os.makedirs(WORK, exist_ok=True)
+# LIGHT=1: small free hosts (512 MB). No local AI models: translation goes to Google Translate,
+# speech recognition (upload mode) to Groq's free Whisper API if GROQ_API_KEY is set.
+LIGHT = os.environ.get("LIGHT") == "1"
+GROQ_KEY = os.environ.get("GROQ_API_KEY", "")
+UPLOAD_ON = (not LIGHT) or bool(GROQ_KEY)
+
+VOICE_MAN = "uz-UZ-SardorNeural"
+VOICE_WOMAN = "uz-UZ-MadinaNeural"
+PITCH_LIMIT = 165  # Hz: above = woman, below = man
+
+# Names and brands that must never be translated (atoqli otlar)
+KEEP = ["Hot Pocket", "Hot Pockets", "McDonald's", "Walmart", "YouTube", "Google", "iPhone",
+        "Samsung", "Coca-Cola", "Pepsi", "Snickers", "Nutella", "KFC", "Instagram", "TikTok",
+        "Telegram", "Facebook", "WhatsApp", "Netflix", "Amazon", "Apple", "Microsoft", "Tesla",
+        "Starbucks", "Burger King", "Pizza Hut", "Nike", "Adidas", "PlayStation", "Xbox"]
+
+NLLB_CODES = {"en": "eng_Latn", "ru": "rus_Cyrl", "tr": "tur_Latn", "ar": "arb_Arab",
+              "de": "deu_Latn", "fr": "fra_Latn", "es": "spa_Latn", "ko": "kor_Hang",
+              "ja": "jpn_Jpan", "zh": "zho_Hans", "hi": "hin_Deva", "it": "ita_Latn",
+              "pt": "por_Latn", "kk": "kaz_Cyrl", "tg": "tgk_Cyrl", "fa": "pes_Arab"}
+
+app = FastAPI(title="Uzbek video dubber")
+HERE = os.path.dirname(os.path.abspath(__file__))
+app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
+jobs = {}
+job_queue = queue.Queue()
+
+# ---------------------------------------------------------------- models (lazy)
+_models = {}
+MT_LOCK = threading.Lock()   # file jobs and YouTube jobs share one translation model
+
+def whisper_model():
+    if "asr" not in _models:
+        from faster_whisper import WhisperModel
+        _models["asr"] = WhisperModel(os.environ.get("ASR_MODEL", "small"),
+                                      device="cpu", compute_type="int8",
+                                      cpu_threads=os.cpu_count() or 2)
+    return _models["asr"]
+
+def nllb():
+    if "mt" not in _models:
+        import torch
+        from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
+        torch.set_num_threads(os.cpu_count() or 2)
+        name = os.environ.get("MT_MODEL", "facebook/nllb-200-distilled-600M")
+        tok = AutoTokenizer.from_pretrained(name)
+        model = AutoModelForSeq2SeqLM.from_pretrained(name).eval()
+        _models["mt"] = (tok, model)
+    return _models["mt"]
+
+# ---------------------------------------------------------------- text helpers
+ONES = ["", "bir", "ikki", "uch", "toʻrt", "besh", "olti", "yetti", "sakkiz", "toʻqqiz"]
+TENS = ["", "oʻn", "yigirma", "oʻttiz", "qirq", "ellik", "oltmish", "yetmish", "sakson", "toʻqson"]
+
+def num_uz(n):
+    if n == 0:
+        return "nol"
+    w = []
+    for val, word in [(10**9, "milliard"), (10**6, "million"), (1000, "ming")]:
+        if n >= val:
+            q, n = divmod(n, val)
+            w += ([] if (q == 1 and val == 1000) else [num_uz(q)]) + [word]
+    if n >= 100:
+        q, n = divmod(n, 100)
+        w += ([] if q == 1 else [ONES[q]]) + ["yuz"]
+    if n >= 10:
+        w.append(TENS[n // 10]); n %= 10
+    if n:
+        w.append(ONES[n])
+    return " ".join(w)
+
+def clean_repeats(t):
+    t = re.sub(r"\b(\w[\w']*)(?:[\s,]+\1\b)+", r"\1", t, flags=re.I)
+    for n in (4, 3, 2):
+        t = re.sub(r"\b((?:\w[\w']*[\s,]+){%d}\w[\w']*)(?:[\s,]+\1\b)+" % (n - 1), r"\1", t, flags=re.I)
+    return re.sub(r"\s+", " ", t).strip(" ,")
+
+def fix_names(src):
+    """Write every protected name in its official spelling, so the model sees a proper noun."""
+    for k in sorted(KEEP, key=len, reverse=True):
+        src = re.sub(r"\b" + re.escape(k) + r"\b", k, src, flags=re.I)
+    return src
+
+def restore_names(src, uz):
+    """If a protected name vanished in translation, report it (kept for the log)."""
+    return [k for k in KEEP if re.search(r"\b" + re.escape(k) + r"\b", src) and k.lower() not in uz.lower()]
+
+def normalize_uz(t):
+    t = t.replace("`", "'").replace("‘", "'").replace("’", "'")
+    t = re.sub(r"([GgOo])'", "\\1ʻ", t).replace("'", "ʼ")
+    t = t.replace("%", " foiz").replace("$", " dollar").replace("€", " yevro").replace("&", " va ")
+    t = re.sub(r"(\d)[ ,](?=\d{3}\b)", r"\1", t)
+    t = re.sub(r"\d+", lambda m: num_uz(int(m.group())), t)
+    t = re.sub(r"\s+([,.!?])", r"\1", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if t and t[-1] not in ".!?…:,":
+        t += "."
+    return t[:1].upper() + t[1:]
+
+def looks_broken(src, uz):
+    words = uz.lower().split()
+    if not words:
+        return True
+    if len(words) > 3 * len(src.split()) + 4:
+        return True
+    return len(words) > 4 and len(set(words)) / len(words) < 0.5
+
+# ---------------------------------------------------------------- pipeline steps
+def run(cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr[-800:])
+    return r.stdout
+
+def media_info(path):
+    out = run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
+               "-of", "json", path])
+    info = json.loads(out)
+    dur = float(info.get("format", {}).get("duration", 0) or 0)
+    kinds = {s.get("codec_type") for s in info.get("streams", [])}
+    return dur, "video" in kinds, "audio" in kinds
+
+def transcribe(path):
+    if LIGHT:
+        return transcribe_groq(path)
+    segs, info = whisper_model().transcribe(path, vad_filter=True, beam_size=5,
+                                            condition_on_previous_text=False)
+    out = [{"start": s.start, "end": s.end, "text": s.text.strip()} for s in segs if s.text.strip()]
+    return out, info.language
+
+def transcribe_groq(wav):
+    """Whisper large-v3 on Groq's free API (needs GROQ_API_KEY)."""
+    import requests
+    if not GROQ_KEY:
+        raise RuntimeError("Bu serverda video yuklash rejimi yoqilmagan.")
+    small = wav.rsplit(".", 1)[0] + ".ogg"          # 16 kHz mono speech ≈ 0.2 MB/min, well under 25 MB
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-c:a", "libopus", "-b:a", "24k", small])
+    for attempt in range(3):
+        with open(small, "rb") as f:
+            r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions",
+                              headers={"Authorization": "Bearer " + GROQ_KEY},
+                              files={"file": ("audio.ogg", f, "audio/ogg")},
+                              data={"model": "whisper-large-v3", "response_format": "verbose_json"},
+                              timeout=300)
+        if r.status_code == 429:
+            time.sleep(20 * (attempt + 1)); continue
+        if r.status_code != 200:
+            raise RuntimeError("Nutqni tanib boʻlmadi (" + str(r.status_code) + ").")
+        j = r.json()
+        segs = [{"start": s["start"], "end": s["end"], "text": s["text"].strip()}
+                for s in j.get("segments", []) if s.get("text", "").strip()
+                and s.get("no_speech_prob", 0) < 0.8]
+        lang = (j.get("language") or "en").lower()
+        names = {"english": "en", "russian": "ru", "turkish": "tr", "uzbek": "uz", "arabic": "ar",
+                 "german": "de", "french": "fr", "spanish": "es", "korean": "ko", "japanese": "ja",
+                 "chinese": "zh", "hindi": "hi", "italian": "it", "portuguese": "pt", "kazakh": "kk",
+                 "tajik": "tg", "persian": "fa"}
+        return segs, names.get(lang, lang[:2])
+    raise RuntimeError("Nutq tanish xizmati band. Birozdan keyin urinib koʻring.")
+
+def translate_google(texts, lang):
+    """Google Translate, many lines per request (joined by newlines), line by line if that fails."""
+    from deep_translator import GoogleTranslator
+    gt = GoogleTranslator(source=lang if lang in NLLB_CODES else "auto", target="uz")
+
+    def one(t):
+        for attempt in range(3):
+            try:
+                return gt.translate(t) or ""
+            except Exception:
+                time.sleep(1 + attempt * 2)
+        return ""
+
+    out, chunk = [], []
+    def flush():
+        if not chunk:
+            return
+        res = None
+        try:
+            res = (gt.translate("\n".join(chunk)) or "").split("\n")
+        except Exception:
+            pass
+        if res is None or len(res) != len(chunk):
+            res = [one(t) for t in chunk]
+        out.extend(res); chunk.clear()
+    for t in texts:
+        if sum(len(c) + 1 for c in chunk) + len(t) > 4000:
+            flush()
+        chunk.append(t.replace("\n", " "))
+    flush()
+    return [clean_repeats(o) for o in out]
+
+def translate_all(texts, lang, progress):
+    if LIGHT:
+        r = translate_google([fix_names(t) for t in texts], lang)
+        progress(1)
+        return r
+    tok, model = nllb()
+    import torch
+    tok.src_lang = NLLB_CODES.get(lang, "eng_Latn")
+    uz_id = tok.convert_tokens_to_ids("uzn_Latn")
+
+    def gen(batch, sample=False):
+        inp = tok(batch, return_tensors="pt", padding=True, truncation=True, max_length=256)
+        with MT_LOCK, torch.no_grad():
+            out = model.generate(**inp, forced_bos_token_id=uz_id,
+                                 max_new_tokens=int(inp["input_ids"].shape[1] * 2 + 10),
+                                 num_beams=1 if sample else 4, do_sample=sample, top_p=0.9,
+                                 no_repeat_ngram_size=3, repetition_penalty=1.2)
+        return [clean_repeats(t) for t in tok.batch_decode(out, skip_special_tokens=True)]
+
+    srcs = [fix_names(t) for t in texts]
+    result = []
+    for i in range(0, len(srcs), 8):
+        result += gen(srcs[i:i + 8])
+        progress(len(result) / max(len(srcs), 1))
+    for i, (s, u) in enumerate(zip(srcs, result)):
+        if looks_broken(s, u):
+            for _ in range(2):
+                new = gen([s], sample=True)[0]
+                if not looks_broken(s, new):
+                    result[i] = new
+                    break
+    return result
+
+def pick_voices(wav16k, segs, mode):
+    if mode == "man":
+        return [VOICE_MAN] * len(segs)
+    if mode == "woman":
+        return [VOICE_WOMAN] * len(segs)
+    try:
+        import numpy as np, librosa
+    except ImportError:                       # light build: no pitch detection
+        return [VOICE_MAN] * len(segs)
+    y, sr = librosa.load(wav16k, sr=16000)
+    voices = []
+    for s in segs:
+        part = y[int(s["start"] * sr):int(s["end"] * sr)]
+        v = None
+        if len(part) > sr // 4:
+            f0 = librosa.yin(part, fmin=60, fmax=400, sr=sr)
+            rms = librosa.feature.rms(y=part)[0]
+            n = min(len(f0), len(rms))
+            f0, rms = f0[:n], rms[:n]
+            voiced = f0[(rms > np.median(rms)) & (f0 > 65) & (f0 < 390)]
+            if len(voiced) >= 5:
+                v = VOICE_WOMAN if float(np.median(voiced)) > PITCH_LIMIT else VOICE_MAN
+        voices.append(v)
+    # one speaker most of the time: smooth by the majority, fill unknowns
+    known = [v for v in voices if v]
+    major = max(set(known), key=known.count) if known else VOICE_MAN
+    return [v or major for v in voices]
+
+async def _tts(text, voice, path):
+    import edge_tts
+    await edge_tts.Communicate(text, voice).save(path)
+
+def tts(text, voice, path):
+    for attempt in range(4):
+        try:
+            asyncio.run(_tts(text, voice, path))
+            if os.path.getsize(path) > 0:
+                return True
+        except Exception:
+            time.sleep(2 + attempt * 2)
+    return False
+
+def build_voice_track(jdir, segs, uz_lines, voices, total_ms, progress):
+    from pydub import AudioSegment
+    RATE = 44100
+    track = AudioSegment.silent(duration=total_ms + 3000, frame_rate=RATE).set_channels(1)
+    made = 0
+    for i, (s, uz) in enumerate(zip(segs, uz_lines)):
+        progress((i + 1) / max(len(segs), 1))
+        if not uz.strip(" ."):
+            continue
+        f = os.path.join(jdir, f"s{i}.mp3")
+        if not tts(uz, voices[i], f):
+            continue
+        clip = AudioSegment.from_mp3(f).set_frame_rate(RATE).set_channels(1)
+        start = int(s["start"] * 1000)
+        nxt = int(segs[i + 1]["start"] * 1000) if i + 1 < len(segs) else start + len(clip) + 1000
+        slot = max(nxt - start, 500)
+        if len(clip) > slot:
+            sp = min(len(clip) / slot, 1.6)
+            fast = os.path.join(jdir, f"f{i}.mp3")
+            run(["ffmpeg", "-y", "-loglevel", "error", "-i", f, "-filter:a", f"atempo={sp:.2f}", fast])
+            clip = AudioSegment.from_mp3(fast).set_frame_rate(RATE).set_channels(1)
+        track = track.overlay(clip, position=start)
+        made += 1
+    out = os.path.join(jdir, "voice.wav")
+    track[:total_ms].export(out, format="wav")
+    return out, made
+
+def mix(video, voice_wav, out_mp4, has_audio):
+    # Uzbek voice: compressed + evened out so it is loud and clear; original sound kept quiet
+    vchain = "acompressor=threshold=-26dB:ratio=4:attack=5:release=60,dynaudnorm=f=150:g=15"
+    if has_audio:
+        fc = (f"[1:a]{vchain}[v];[0:a]volume=-24dB[b];"
+              "[v][b]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]")
+    else:
+        fc = f"[1:a]{vchain},alimiter=limit=0.95[a]"
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", voice_wav,
+         "-filter_complex", fc, "-map", "0:v:0", "-map", "[a]",
+         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "44100",
+         "-movflags", "+faststart", "-shortest", out_mp4])
+
+def ts(t):
+    return f"{int(t // 3600):02}:{int(t % 3600 // 60):02}:{t % 60:06.3f}".replace(".", ",")
+
+# ---------------------------------------------------------------- job runner
+def set_job(jid, **kw):
+    jobs[jid].update(kw)
+    jobs[jid]["updated"] = time.time()
+
+def process(jid):
+    j = jobs[jid]
+    jdir = j["dir"]
+    src = j["input"]
+
+    def stage(lo, hi, msg):
+        def p(frac):
+            set_job(jid, progress=int(lo + (hi - lo) * min(max(frac, 0), 1)), message=msg)
+        p(0)
+        return p
+
+    dur, has_video, has_audio = media_info(src)
+    if not has_video:
+        raise RuntimeError("Faylda video topilmadi.")
+    if not has_audio:
+        raise RuntimeError("Videoda ovoz yoʻq — tarjima qilinadigan nutq topilmadi.")
+    if dur > MAX_MINUTES * 60:
+        raise RuntimeError(f"Video juda uzun. Hozircha eng koʻpi {MAX_MINUTES} daqiqa.")
+
+    p = stage(2, 35, "Nutq tanilmoqda…")
+    wav = os.path.join(jdir, "a16k.wav")
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-ac", "1", "-ar", "16000", wav])
+    segs, lang = transcribe(wav)
+    p(1)
+    if not segs:
+        raise RuntimeError("Videoda nutq topilmadi.")
+    if lang == "uz":
+        raise RuntimeError("Video allaqachon oʻzbek tilida.")
+
+    p = stage(35, 40, "Ovoz turi aniqlanmoqda…")
+    voices = pick_voices(wav, segs, j["voice"])
+    p(1)
+
+    p = stage(40, 65, "Tarjima qilinmoqda…")
+    uz = translate_all([s["text"] for s in segs], lang, p)
+    uz_lines = [normalize_uz(u) for u in uz]
+
+    p = stage(65, 90, "Oʻzbekcha ovoz yaratilmoqda…")
+    voice_wav, made = build_voice_track(jdir, segs, uz_lines, voices, int(dur * 1000), p)
+    if made == 0:
+        raise RuntimeError("Ovoz yaratib boʻlmadi. Birozdan keyin qayta urinib koʻring.")
+
+    p = stage(90, 99, "Video yigʻilmoqda…")
+    out = os.path.join(jdir, "dubbed.mp4")
+    mix(src, voice_wav, out, has_audio)
+    with open(os.path.join(jdir, "dubbed_uz.srt"), "w", encoding="utf-8") as f:
+        for n, (s, u) in enumerate(zip(segs, uz_lines), 1):
+            f.write(f"{n}\n{ts(s['start'])} --> {ts(s['end'])}\n{u}\n\n")
+    with open(os.path.join(jdir, "lines.json"), "w", encoding="utf-8") as f:
+        json.dump([{"start": s["start"], "end": s["end"], "src": s["text"], "uz": u}
+                   for s, u in zip(segs, uz_lines)], f, ensure_ascii=False, indent=1)
+    set_job(jid, state="done", progress=100, message="Tayyor!", lang=lang,
+            lines=len(segs), voiced=made)
+
+def worker():
+    while True:
+        jid = job_queue.get()
+        try:
+            set_job(jid, state="working", message="Boshlanmoqda…")
+            process(jid)
+        except Exception as e:
+            set_job(jid, state="error", error=str(e)[:500], message="Xatolik")
+        finally:
+            j = jobs.get(jid)
+            if j:
+                for name in os.listdir(j["dir"]):
+                    if name.startswith(("s", "f")) and name.endswith(".mp3"):
+                        try: os.remove(os.path.join(j["dir"], name))
+                        except OSError: pass
+
+def janitor():
+    while True:
+        time.sleep(600)
+        cutoff = time.time() - KEEP_HOURS * 3600
+        for jid, j in list(jobs.items()):
+            if j["updated"] < cutoff and j["state"] in ("done", "error"):
+                shutil.rmtree(j["dir"], ignore_errors=True)
+                jobs.pop(jid, None)
+
+# ---------------------------------------------------------------- YouTube live dub
+# The phone plays the video in YouTube's own player; the server only reads the video's
+# subtitles, translates them and makes one short Uzbek voice clip per line.
+# Nothing is downloaded from YouTube except the subtitle text.
+YT_MAX_LINES = 900
+yt_jobs = {}          # jid -> job
+yt_cache = {}         # (video_id, voice) -> jid
+yt_queue = queue.Queue()
+NOISE = re.compile(r"\[(?:music|musiqa|applause|laughter|__|[^\]]{0,20})\]|♪+|&gt;&gt;|>>", re.I)
+
+def yt_id(text):
+    m = re.search(r"(?:youtu\.be/|youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/|v/))"
+                  r"([A-Za-z0-9_-]{11})", text or "")
+    if m:
+        return m.group(1)
+    t = (text or "").strip()
+    return t if re.fullmatch(r"[A-Za-z0-9_-]{11}", t) else None
+
+def get_captions(vid):
+    """Best subtitles for the video: Uzbek if it has them, else a language NLLB knows,
+    hand-made before automatic. Returns (snippets, lang)."""
+    from youtube_transcript_api import YouTubeTranscriptApi
+    import youtube_transcript_api as yta
+    try:
+        tl = YouTubeTranscriptApi().list(vid)
+    except (yta.TranscriptsDisabled, yta.NoTranscriptFound):
+        raise RuntimeError("Bu videoda subtitr yoʻq. Uni «Mening videom» orqali yuklang.")
+    except (yta.RequestBlocked, yta.IpBlocked):
+        raise RuntimeError("YouTube serverni vaqtincha blokladi. Birozdan keyin urinib koʻring.")
+    except yta.VideoUnavailable:
+        raise RuntimeError("Video topilmadi yoki yopiq.")
+    tr = list(tl)
+    known = ["uz"] + list(NLLB_CODES)
+    pick = None
+    for gen in (False, True):
+        for code in known:
+            pick = next((t for t in tr if t.is_generated == gen and t.language_code.split("-")[0] == code), None)
+            if pick:
+                break
+        if pick:
+            break
+    if pick is None:
+        trans = next((t for t in tr if t.is_translatable), None)
+        if trans is None:
+            raise RuntimeError("Bu video tili hozircha qoʻllab-quvvatlanmaydi.")
+        pick = trans.translate("en")
+    snippets = [{"start": float(x.start), "dur": float(x.duration), "text": x.text}
+                for x in pick.fetch()]
+    return snippets, pick.language_code.split("-")[0]
+
+def merge_lines(snips):
+    """Join caption pieces into sentence-sized lines (automatic captions come in fragments)."""
+    lines, cur = [], None
+    for s in snips:
+        t = NOISE.sub(" ", s["text"].replace("\n", " "))
+        t = re.sub(r"\s+", " ", t).strip()
+        if not t:
+            continue
+        end = s["start"] + max(s["dur"], 0.3)
+        if cur and (s["start"] - cur["end"] > 1.5 or cur["end"] - cur["start"] > 9
+                    or len(cur["text"].split()) > 28 or re.search(r"[.!?…]$", cur["text"])):
+            lines.append(cur); cur = None
+        if cur is None:
+            cur = {"start": s["start"], "end": end, "text": t}
+        else:
+            cur["text"] += " " + t
+            cur["end"] = max(cur["end"], end)
+    if cur:
+        lines.append(cur)
+    # automatic captions overlap: a line ends where the next one starts
+    for a, b in zip(lines, lines[1:]):
+        a["end"] = min(a["end"], b["start"])
+    return lines[:YT_MAX_LINES]
+
+def loud_clip(src, dst):
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-af",
+         "acompressor=threshold=-24dB:ratio=3:attack=5:release=60,loudnorm=I=-13:TP=-1",
+         "-ar", "44100", "-ac", "1", "-b:a", "96k", dst])
+
+def yt_process(jid):
+    j = yt_jobs[jid]
+    j.update(state="working", message="Subtitrlar olinmoqda…")
+    snips, lang = get_captions(j["vid"])
+    lines = merge_lines(snips)
+    if not lines:
+        raise RuntimeError("Subtitrlar boʻsh.")
+    j.update(total=len(lines), lang=lang, message="Tarjima va ovoz…")
+    voice = VOICE_WOMAN if j["voice"] == "woman" else VOICE_MAN
+    for i in range(0, len(lines), 6):
+        part = lines[i:i + 6]
+        src = [l["text"] for l in part]
+        uz = src if lang == "uz" else translate_all(src, lang, lambda f: None)
+        for k, (l, u) in enumerate(zip(part, uz)):
+            n = i + k
+            u = normalize_uz(u)
+            raw, clip = os.path.join(j["dir"], f"r{n}.mp3"), os.path.join(j["dir"], f"c{n}.mp3")
+            ok = bool(u.strip(" .")) and tts(u, voice, raw)
+            if ok:
+                try:
+                    loud_clip(raw, clip)
+                except Exception:
+                    shutil.copy(raw, clip)
+                try: os.remove(raw)
+                except OSError: pass
+            j["lines"].append({"n": n, "start": round(l["start"], 2), "end": round(l["end"], 2),
+                               "src": l["text"], "uz": u, "audio": ok})
+            j["updated"] = time.time()
+        j["progress"] = int(len(j["lines"]) / len(lines) * 100)
+    j.update(state="done", progress=100, message="Tayyor!")
+
+def yt_worker():
+    while True:
+        jid = yt_queue.get()
+        try:
+            yt_process(jid)
+        except Exception as e:
+            yt_jobs[jid].update(state="error", error=str(e)[:400], message="Xatolik")
+            yt_cache.pop((yt_jobs[jid]["vid"], yt_jobs[jid]["voice"]), None)
+
+def yt_janitor():
+    while True:
+        time.sleep(900)
+        cutoff = time.time() - 24 * 3600     # translated videos stay ready for a day
+        for jid, j in list(yt_jobs.items()):
+            if j["updated"] < cutoff and j["state"] in ("done", "error"):
+                shutil.rmtree(j["dir"], ignore_errors=True)
+                yt_jobs.pop(jid, None)
+                yt_cache.pop((j["vid"], j["voice"]), None)
+
+threading.Thread(target=worker, daemon=True).start()
+threading.Thread(target=janitor, daemon=True).start()
+threading.Thread(target=yt_worker, daemon=True).start()
+threading.Thread(target=yt_janitor, daemon=True).start()
+
+# ---------------------------------------------------------------- API
+@app.post("/api/jobs")
+async def create_job(file: UploadFile = File(...), voice: str = Form("auto")):
+    if not UPLOAD_ON:
+        raise HTTPException(503, "Bu serverda video yuklash rejimi yoqilmagan. YouTube havolasidan foydalaning.")
+    return await _new_job(file, voice)
+
+@app.post("/share")
+async def share_target(file: Optional[UploadFile] = File(None), text: str = Form(""),
+                       url: str = Form(""), title: str = Form("")):
+    """Android 'Share' menu. A YouTube link opens the live-dub player; a video file starts a job."""
+    vid = yt_id(" ".join([url, text, title]))
+    if vid:
+        return RedirectResponse(f"/?yt={vid}", status_code=303)
+    if file is not None and file.filename and UPLOAD_ON:
+        r = await _new_job(file, "auto")
+        return RedirectResponse(f"/?job={r['job_id']}", status_code=303)
+    return RedirectResponse("/?shared=bad", status_code=303)
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(os.path.join(HERE, "static", "sw.js"), media_type="application/javascript")
+
+async def _new_job(file: UploadFile, voice: str):
+    if voice not in ("auto", "man", "woman"):
+        voice = "auto"
+    jid = uuid.uuid4().hex[:12]
+    jdir = os.path.join(WORK, jid)
+    os.makedirs(jdir)
+    ext = os.path.splitext(file.filename or "")[1].lower() or ".mp4"
+    path = os.path.join(jdir, "input" + ext)
+    size = 0
+    with open(path, "wb") as f:
+        while chunk := await file.read(1 << 20):
+            size += len(chunk)
+            if size > MAX_MB * (1 << 20):
+                f.close(); shutil.rmtree(jdir, ignore_errors=True)
+                raise HTTPException(413, f"Fayl juda katta (eng koʻpi {MAX_MB} MB).")
+            f.write(chunk)
+    jobs[jid] = {"dir": jdir, "input": path, "voice": voice, "state": "queued",
+                 "progress": 0, "message": "Navbatda…", "error": None, "updated": time.time()}
+    job_queue.put(jid)
+    return {"job_id": jid, "queue_position": job_queue.qsize()}
+
+def _job(jid):
+    j = jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "Topilmadi (muddati oʻtgan boʻlishi mumkin).")
+    return j
+
+@app.get("/api/jobs/{jid}")
+def job_status(jid: str):
+    j = _job(jid)
+    return {k: j.get(k) for k in ("state", "progress", "message", "error", "lang", "lines", "voiced")}
+
+@app.get("/api/jobs/{jid}/video")
+def job_video(jid: str):
+    j = _job(jid)
+    if j["state"] != "done":
+        raise HTTPException(409, "Hali tayyor emas.")
+    return FileResponse(os.path.join(j["dir"], "dubbed.mp4"), media_type="video/mp4",
+                        filename=f"uzbek_{jid}.mp4")
+
+@app.get("/api/jobs/{jid}/srt")
+def job_srt(jid: str):
+    j = _job(jid)
+    if j["state"] != "done":
+        raise HTTPException(409, "Hali tayyor emas.")
+    return FileResponse(os.path.join(j["dir"], "dubbed_uz.srt"), media_type="text/plain",
+                        filename=f"uzbek_{jid}.srt")
+
+@app.get("/api/jobs/{jid}/lines")
+def job_lines(jid: str):
+    j = _job(jid)
+    if j["state"] != "done":
+        raise HTTPException(409, "Hali tayyor emas.")
+    with open(os.path.join(j["dir"], "lines.json"), encoding="utf-8") as f:
+        return JSONResponse(json.load(f))
+
+@app.post("/api/yt")
+def yt_start(url: str = Form(...), voice: str = Form("man")):
+    vid = yt_id(url)
+    if not vid:
+        raise HTTPException(400, "Bu YouTube havolasi emas.")
+    voice = "woman" if voice == "woman" else "man"
+    old = yt_cache.get((vid, voice))
+    if old and old in yt_jobs:
+        return {"job_id": old, "video_id": vid}
+    jid = uuid.uuid4().hex[:12]
+    jdir = os.path.join(WORK, "yt_" + jid)
+    os.makedirs(jdir)
+    yt_jobs[jid] = {"dir": jdir, "vid": vid, "voice": voice, "state": "queued", "progress": 0,
+                    "message": "Navbatda…", "error": None, "lines": [], "total": None,
+                    "lang": None, "updated": time.time()}
+    yt_cache[(vid, voice)] = jid
+    yt_queue.put(jid)
+    return {"job_id": jid, "video_id": vid}
+
+def _yt(jid):
+    j = yt_jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "Topilmadi (muddati oʻtgan boʻlishi mumkin).")
+    return j
+
+@app.get("/api/yt/{jid}")
+def yt_status(jid: str, since: int = 0):
+    j = _yt(jid)
+    return {"state": j["state"], "progress": j["progress"], "message": j["message"],
+            "error": j["error"], "total": j["total"], "lang": j["lang"], "video_id": j["vid"],
+            "lines": j["lines"][max(since, 0):]}
+
+@app.get("/api/yt/{jid}/clip/{n}")
+def yt_clip(jid: str, n: int):
+    j = _yt(jid)
+    p = os.path.join(j["dir"], f"c{n}.mp3")
+    if not os.path.exists(p):
+        raise HTTPException(404, "Hali tayyor emas.")
+    return FileResponse(p, media_type="audio/mpeg", headers={"Cache-Control": "max-age=86400"})
+
+@app.get("/api/yt/{jid}/srt")
+def yt_srt(jid: str):
+    j = _yt(jid)
+    body = "".join(f"{k}\n{ts(l['start'])} --> {ts(max(l['end'], l['start'] + 1))}\n{l['uz']}\n\n"
+                   for k, l in enumerate(j["lines"], 1))
+    return Response(body, media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="uzbek_{j["vid"]}.srt"'})
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "queued": job_queue.qsize(), "light": LIGHT, "upload": UPLOAD_ON}
+
+@app.get("/", response_class=HTMLResponse)
+def home():
+    with open(os.path.join(HERE, "index.html"), encoding="utf-8") as f:
+        return f.read()

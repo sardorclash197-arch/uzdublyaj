@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: uzdublyaj
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.light
+    healthCheckPath: /api/health
+    envVars:
+      - key: LIGHT
+        value: "1"
+      - key: GROQ_API_KEY
+        sync: false

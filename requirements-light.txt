@@ -1,0 +1,8 @@
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+python-multipart==0.0.20
+edge-tts>=6.1.12
+pydub==0.25.1
+youtube-transcript-api==1.2.3
+deep-translator==1.11.4
+requests>=2.31

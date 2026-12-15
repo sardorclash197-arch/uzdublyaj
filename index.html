@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oʻzbekcha dublyaj</title>
+<link rel="manifest" href="/static/manifest.json">
+<meta name="theme-color" content="#1f7a5a">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --ink:#1b1f2a; --muted:#667085; --accent:#1f7a5a; --line:#e4e7ee; --soft:#e8f4ef; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12141a; --card:#1b1e27; --ink:#eef0f5; --muted:#9aa3b5; --accent:#3cc18f; --line:#2b3040; --soft:#1d2e28; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:560px; margin:0 auto; padding:20px 14px 48px; }
+  h1 { font-size:23px; margin:6px 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 16px; }
+  .tabs { display:flex; gap:6px; background:var(--line); padding:4px; border-radius:14px; margin-bottom:14px; }
+  .tabs button { flex:1; background:transparent; color:var(--ink); font-size:15px; padding:11px 6px; border-radius:10px; }
+  .tabs button.on { background:var(--card); color:var(--accent); box-shadow:0 1px 3px #0002; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:12px; }
+  label.t { display:block; font-weight:600; margin-bottom:8px; }
+  input[type=file], input[type=url] { width:100%; }
+  input[type=url] { font-size:16px; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); }
+  .voices { display:flex; gap:8px; flex-wrap:wrap; }
+  .voices label { border:1px solid var(--line); border-radius:999px; padding:8px 14px; cursor:pointer; }
+  .voices input { margin-right:6px; }
+  button { width:100%; padding:14px; font-size:17px; font-weight:700; color:#fff; background:var(--accent); border:0; border-radius:12px; cursor:pointer; }
+  button:disabled { opacity:.5; }
+  button.ghost { background:var(--soft); color:var(--accent); }
+  .bar { height:10px; background:var(--line); border-radius:99px; overflow:hidden; margin:12px 0 6px; }
+  .bar div { height:100%; width:0; background:var(--accent); transition:width .4s; }
+  .muted { color:var(--muted); font-size:14px; }
+  video { width:100%; border-radius:12px; margin-top:10px; background:#000; }
+  a.dl { display:inline-block; margin:10px 12px 0 0; color:var(--accent); font-weight:600; }
+  .err { color:#d92d20; }
+  .frame { position:relative; width:100%; aspect-ratio:16/9; background:#000; border-radius:12px; overflow:hidden; }
+  .frame > div, .frame iframe { position:absolute; inset:0; width:100%; height:100%; }
+  #sub { min-height:3.4em; margin:12px 0 6px; padding:10px 12px; border-radius:12px; background:var(--soft); font-size:18px; line-height:1.4; font-weight:600; }
+  #orig { color:var(--muted); font-size:14px; min-height:1.3em; }
+  .row { display:flex; align-items:center; gap:10px; margin-top:10px; }
+  .row input[type=range] { flex:1; }
+  #wait { display:none; color:var(--accent); font-weight:600; margin-top:6px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎬 Oʻzbekcha dublyaj</h1>
+  <p class="sub">YouTube videolarini oʻzbekcha ovoz bilan tomosha qiling yoki oʻz videongizni tarjima qiling.</p>
+
+  <div class="tabs">
+    <button id="tabYt" class="on">🔗 YouTube havola</button>
+    <button id="tabFile">📁 Mening videom</button>
+  </div>
+
+  <!-- ============ YouTube live dub ============ -->
+  <section id="ytPane">
+    <div class="card">
+      <label class="t" for="url">1. YouTube havolasi</label>
+      <input id="url" type="url" inputmode="url" placeholder="https://youtu.be/…" autocomplete="off">
+      <p class="muted">Maslahat: YouTube ilovasida «Ulashish» → «UzDublyaj» ni bosing.</p>
+    </div>
+    <div class="card">
+      <label class="t">2. Ovoz</label>
+      <div class="voices">
+        <label><input type="radio" name="ytvoice" value="man" checked>Erkak</label>
+        <label><input type="radio" name="ytvoice" value="woman">Ayol</label>
+      </div>
+    </div>
+    <button id="ytGo">Oʻzbekcha koʻrish</button>
+
+    <div class="card" id="ytBox" hidden style="margin-top:12px">
+      <div class="frame"><div id="player"></div></div>
+      <div id="wait">⏳ Tarjima tayyorlanmoqda, biroz kuting…</div>
+      <div id="sub"></div>
+      <div id="orig"></div>
+      <button id="ytPlay" class="ghost" style="margin-top:10px">▶ Boshlash</button>
+      <div class="row"><span class="muted">Asl ovoz</span><input id="bg" type="range" min="0" max="60" value="12"></div>
+      <div class="bar"><div id="ytFill"></div></div>
+      <div class="muted" id="ytMsg">Tayyorlanmoqda…</div>
+      <a class="dl" id="ytSrt" href="#" hidden>⬇ Oʻzbekcha subtitrlar</a>
+    </div>
+  </section>
+
+  <!-- ============ File upload (original engine) ============ -->
+  <section id="filePane" hidden>
+    <div class="card">
+      <label class="t" for="file">1. Video</label>
+      <input id="file" type="file" accept="video/*">
+    </div>
+    <div class="card">
+      <label class="t">2. Ovoz</label>
+      <div class="voices">
+        <label><input type="radio" name="voice" value="auto" checked>Avtomatik</label>
+        <label><input type="radio" name="voice" value="man">Erkak</label>
+        <label><input type="radio" name="voice" value="woman">Ayol</label>
+      </div>
+    </div>
+    <button id="go">Tarjima qilish</button>
+    <div class="card" id="status" hidden style="margin-top:12px">
+      <div id="msg">Yuklanmoqda…</div>
+      <div class="bar"><div id="fill"></div></div>
+      <div id="pct">0%</div>
+      <div id="result"></div>
+    </div>
+  </section>
+</main>
+<script>
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
+const $ = s => document.querySelector(s);
+const params = new URLSearchParams(location.search);
+
+/* ---------- tabs ---------- */
+function tab(which) {
+  $("#tabYt").classList.toggle("on", which === "yt");
+  $("#tabFile").classList.toggle("on", which === "file");
+  $("#ytPane").hidden = which !== "yt";
+  $("#filePane").hidden = which !== "file";
+}
+$("#tabYt").onclick = () => tab("yt");
+$("#tabFile").onclick = () => tab("file");
+
+/* ---------- file mode (unchanged behaviour) ---------- */
+const go = $("#go");
+go.onclick = async () => {
+  const f = $("#file").files[0];
+  if (!f) { alert("Avval videoni tanlang."); return; }
+  go.disabled = true; $("#status").hidden = false; $("#result").innerHTML = "";
+  const fd = new FormData();
+  fd.append("file", f);
+  fd.append("voice", document.querySelector("input[name=voice]:checked").value);
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "api/jobs");
+  xhr.upload.onprogress = e => { if (e.lengthComputable) show("Yuklanmoqda…", Math.round(e.loaded / e.total * 100)); };
+  xhr.onload = () => {
+    if (xhr.status !== 200) { fail(JSON.parse(xhr.responseText || "{}").detail || "Yuklashda xatolik"); return; }
+    poll(JSON.parse(xhr.responseText).job_id);
+  };
+  xhr.onerror = () => fail("Internet aloqasini tekshiring.");
+  xhr.send(fd);
+};
+function show(m, p) { $("#msg").textContent = m; $("#fill").style.width = p + "%"; $("#pct").textContent = p + "%"; }
+function fail(m) { $("#msg").innerHTML = '<span class="err">' + esc(m) + '</span>'; go.disabled = false; }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+async function poll(id) {
+  try {
+    const r = await fetch("api/jobs/" + id); const j = await r.json();
+    if (r.status === 404) return fail(j.detail || "Topilmadi");
+    if (j.state === "error") return fail(j.error || "Xatolik");
+    show(j.message || "Ishlanmoqda…", j.progress || 0);
+    if (j.state === "done") {
+      $("#result").innerHTML =
+        '<video controls playsinline src="api/jobs/' + id + '/video"></video>' +
+        '<a class="dl" href="api/jobs/' + id + '/video" download>⬇ Videoni yuklab olish</a>' +
+        '<a class="dl" href="api/jobs/' + id + '/srt" download>⬇ Subtitrlar</a>';
+      go.disabled = false; return;
+    }
+  } catch (e) {}
+  setTimeout(() => poll(id), 3000);
+}
+
+/* ---------- YouTube live dub ---------- */
+// The video plays in YouTube's official player. Uzbek clips are played on top,
+// each one when the video reaches its line, sped up a little if it is longer than its slot.
+const Y = { job: null, lines: [], done: false, player: null, ready: false, cur: -1, started: false,
+            waiting: false, voice: new Audio(), apiLoaded: null };
+Y.voice.preload = "auto";
+
+function ytApi() {
+  if (!Y.apiLoaded) Y.apiLoaded = new Promise(res => {
+    window.onYouTubeIframeAPIReady = res;
+    const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api";
+    document.head.appendChild(s);
+  });
+  return Y.apiLoaded;
+}
+function ytMsg(m, p, err) {
+  $("#ytMsg").innerHTML = err ? '<span class="err">' + esc(m) + '</span>' : esc(m);
+  if (p != null) $("#ytFill").style.width = p + "%";
+}
+
+$("#ytGo").onclick = () => startYt($("#url").value);
+
+async function startYt(url) {
+  url = (url || "").trim();
+  if (!url) { alert("YouTube havolasini kiriting."); return; }
+  $("#ytGo").disabled = true;
+  const fd = new FormData();
+  fd.append("url", url);
+  fd.append("voice", document.querySelector("input[name=ytvoice]:checked").value);
+  let r, j;
+  try { r = await fetch("api/yt", { method: "POST", body: fd }); j = await r.json(); }
+  catch (e) { $("#ytGo").disabled = false; alert("Internet aloqasini tekshiring."); return; }
+  $("#ytGo").disabled = false;
+  if (!r.ok) { alert(j.detail || "Xatolik"); return; }
+  Object.assign(Y, { job: j.job_id, lines: [], done: false, cur: -1, started: false, waiting: false });
+  Y.voice.pause();
+  $("#ytBox").hidden = false; $("#sub").textContent = ""; $("#orig").textContent = "";
+  $("#ytPlay").hidden = false; $("#ytSrt").hidden = true;
+  ytMsg("Subtitrlar olinmoqda…", 0);
+  await ytApi();
+  if (Y.player) { Y.player.cueVideoById(j.video_id); }
+  else {
+    Y.player = new YT.Player("player", {
+      videoId: j.video_id,
+      playerVars: { playsinline: 1, rel: 0, modestbranding: 1, cc_load_policy: 0 },
+      events: { onReady: () => { Y.ready = true; Y.player.setVolume(+$("#bg").value); },
+                onStateChange: onState }
+    });
+  }
+  $("#ytBox").scrollIntoView({ behavior: "smooth" });
+  ytPoll(Y.job);
+}
+
+async function ytPoll(id) {
+  if (id !== Y.job) return;               // a newer video was opened
+  try {
+    const r = await fetch("api/yt/" + id + "?since=" + Y.lines.length);
+    const j = await r.json();
+    if (!r.ok) { ytMsg(j.detail || "Xatolik", null, true); return; }
+    Y.lines.push(...j.lines);
+    if (j.state === "error") { ytMsg(j.error || "Xatolik", null, true); return; }
+    const pct = j.total ? Math.round(Y.lines.length / j.total * 100) : 2;
+    if (j.state === "done") {
+      Y.done = true; ytMsg("Tarjima tayyor ✓ (" + Y.lines.length + " ta gap)", 100);
+      $("#ytSrt").href = "api/yt/" + id + "/srt"; $("#ytSrt").hidden = false;
+      return;
+    }
+    ytMsg(j.total ? "Tarjima: " + Y.lines.length + " / " + j.total + " gap" : (j.message || "Tayyorlanmoqda…"), pct);
+    preload();
+  } catch (e) {}
+  setTimeout(() => ytPoll(id), 2000);
+}
+
+// tapping our own button counts as the user's permission to play sound on phones
+$("#ytPlay").onclick = async () => {
+  try { Y.voice.src = "data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4LjI5LjEwMAAAAAAAAAAAAAAA//tQwAAAAAAAAAAAAAAAAAAAAAAASW5mbwAAAA8AAAACAAABhgC7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7//////////////////////////////////////////////////////////////////8AAAAATGF2YzU4LjU0AAAAAAAAAAAAAAAAJAAAAAAAAAAAAYYoRBqpAAAAAAAAAAAAAAAAAAAA"; await Y.voice.play(); Y.voice.pause(); } catch (e) {}
+  Y.started = true; $("#ytPlay").hidden = true;
+  if (Y.ready) Y.player.playVideo();
+};
+$("#bg").oninput = () => { if (Y.ready) Y.player.setVolume(+$("#bg").value); };
+
+function onState(e) {
+  if (e.data === YT.PlayerState.PLAYING) {
+    if (!Y.started) { Y.started = true; $("#ytPlay").hidden = true; }
+    Y.player.setVolume(+$("#bg").value);
+    if (Y.voice.src && Y.cur >= 0 && Y.voice.currentTime < (Y.voice.duration || 0)) Y.voice.play().catch(() => {});
+  } else if (e.data === YT.PlayerState.PAUSED || e.data === YT.PlayerState.BUFFERING || e.data === YT.PlayerState.ENDED) {
+    if (!Y.waiting) Y.voice.pause();
+  }
+}
+
+function lineAt(t) {             // last line that has started by time t
+  let lo = 0, hi = Y.lines.length - 1, k = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (Y.lines[m].start <= t + 0.05) { k = m; lo = m + 1; } else hi = m - 1; }
+  return k;
+}
+function clipUrl(n) { return "api/yt/" + Y.job + "/clip/" + n; }
+function preload() {
+  const k = Math.max(Y.cur, 0);
+  for (let i = k + 1; i <= k + 3 && i < Y.lines.length; i++)
+    if (Y.lines[i].audio && !Y.lines[i].pre) { Y.lines[i].pre = 1; fetch(clipUrl(Y.lines[i].n)).catch(() => {}); }
+}
+
+function playLine(k, t) {
+  const L = Y.lines[k];
+  Y.cur = k;
+  $("#sub").textContent = L.uz; $("#orig").textContent = L.src;
+  preload();
+  if (!L.audio) { Y.voice.pause(); return; }
+  const next = Y.lines[k + 1];
+  const slot = Math.max((next ? next.start : L.end + 3) - L.start, 0.6);
+  Y.voice.src = clipUrl(L.n);
+  Y.voice.onloadedmetadata = () => {
+    const rate = Math.min(Math.max(Y.voice.duration / slot, 1), 1.6);
+    Y.voice.playbackRate = rate;
+    const off = (t - L.start) * rate;
+    if (off > 0.4) Y.voice.currentTime = Math.min(off, Math.max(Y.voice.duration - 0.1, 0));
+    if (Y.ready && Y.player.getPlayerState() === YT.PlayerState.PLAYING) Y.voice.play().catch(() => {});
+  };
+}
+
+setInterval(() => {
+  if (!Y.ready || !Y.job || !Y.player.getCurrentTime) return;
+  const t = Y.player.getCurrentTime(), st = Y.player.getPlayerState();
+  // video ran ahead of the translation: pause it until the next lines arrive
+  const last = Y.lines[Y.lines.length - 1];
+  if (!Y.done && st === YT.PlayerState.PLAYING && (!last || t > last.end + 0.3)) {
+    Y.waiting = true; $("#wait").style.display = "block"; Y.player.pauseVideo(); return;
+  }
+  if (Y.waiting && last && (Y.done || t <= last.end)) {
+    Y.waiting = false; $("#wait").style.display = "none"; Y.player.playVideo();
+  }
+  if (st !== YT.PlayerState.PLAYING) return;
+  const k = lineAt(t);
+  if (k < 0) { $("#sub").textContent = ""; return; }
+  if (k !== Y.cur) playLine(k, t);       // reached normally, or after a jump (starts mid-clip)
+}, 150);
+
+/* ---------- light server: upload mode may be switched off ---------- */
+fetch("api/health").then(r => r.json()).then(h => {
+  if (h.upload === false) {
+    $("#filePane").innerHTML = '<div class="card"><b>Hozircha faqat YouTube havolasi ishlaydi.</b>' +
+      '<p class="muted">Video yuklash rejimi bu serverda yoqilmagan.</p></div>';
+  }
+}).catch(() => {});
+
+/* ---------- opened from Android "Share" ---------- */
+if (params.get("yt")) {
+  tab("yt"); $("#url").value = "https://youtu.be/" + params.get("yt"); startYt($("#url").value);
+} else if (params.get("job")) {
+  tab("file"); go.disabled = true; $("#status").hidden = false; poll(params.get("job"));
+} else if (params.get("shared") === "bad") {
+  alert("Bu narsani tarjima qilib boʻlmaydi. YouTube havolasi yoki video yuboring.");
+}
+</script>
+</body>
+</html>
