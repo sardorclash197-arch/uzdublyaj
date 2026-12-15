@@ -183,6 +183,25 @@ function ytMsg(m, p, err) {
 
 $("#ytGo").onclick = () => startYt($("#url").value);
 
+function ytIdOf(u) {
+  const m = String(u).match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/|v\/))([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : (/^[A-Za-z0-9_-]{11}$/.test(String(u).trim()) ? String(u).trim() : null);
+}
+const nativeWaits = {};
+window.__uzNativeCb = (id, json) => {
+  const done = nativeWaits[id]; delete nativeWaits[id];
+  let r; try { r = JSON.parse(json); } catch (e) { r = { ok: false }; }
+  if (done) done(r);
+};
+function nativeCaptions(vid) {
+  return new Promise(res => {
+    const id = "c" + Date.now() + Math.random().toString(36).slice(2, 6);
+    nativeWaits[id] = res;
+    setTimeout(() => { if (nativeWaits[id]) { delete nativeWaits[id]; res({ ok: false, error: "YouTube javob bermadi. Qayta urinib koʻring." }); } }, 60000);
+    try { window.UzNative.fetchCaptions(vid, id); } catch (e) { delete nativeWaits[id]; res({ ok: false }); }
+  });
+}
+
 async function startYt(url) {
   url = (url || "").trim();
   if (!url) { alert("YouTube havolasini kiriting."); return; }
@@ -190,6 +209,15 @@ async function startYt(url) {
   const fd = new FormData();
   fd.append("url", url);
   fd.append("voice", document.querySelector("input[name=ytvoice]:checked").value);
+  // In the Android app the phone itself reads the subtitles (YouTube blocks most servers).
+  const vid = ytIdOf(url);
+  if (window.UzNative && vid) {
+    $("#ytGo").textContent = "Subtitrlar olinmoqda…";
+    const c = await nativeCaptions(vid);
+    $("#ytGo").textContent = "Oʻzbekcha koʻrish";
+    if (!c.ok) { $("#ytGo").disabled = false; alert(c.error || "Subtitrlarni olib boʻlmadi."); return; }
+    fd.append("captions", JSON.stringify({ lang: c.lang, snippets: c.snippets }));
+  }
   let r, j;
   try { r = await fetch("api/yt", { method: "POST", body: fd }); j = await r.json(); }
   catch (e) { $("#ytGo").disabled = false; alert("Internet aloqasini tekshiring."); return; }

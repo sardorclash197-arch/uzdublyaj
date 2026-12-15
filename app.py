@@ -496,7 +496,10 @@ def loud_clip(src, dst):
 def yt_process(jid):
     j = yt_jobs[jid]
     j.update(state="working", message="Subtitrlar olinmoqda…")
-    snips, lang = get_captions(j["vid"])
+    if j.get("captions"):                      # sent by the phone app (YouTube blocks most servers)
+        snips, lang = j["captions"]
+    else:
+        snips, lang = get_captions(j["vid"])
     lines = merge_lines(snips)
     if not lines:
         raise RuntimeError("Subtitrlar boʻsh.")
@@ -627,21 +630,35 @@ def job_lines(jid: str):
     with open(os.path.join(j["dir"], "lines.json"), encoding="utf-8") as f:
         return JSONResponse(json.load(f))
 
+def parse_phone_captions(raw):
+    """Subtitles fetched by the phone: {"lang": "en", "snippets": [{"start", "dur", "text"}]}."""
+    try:
+        d = json.loads(raw)
+        lang = str(d.get("lang") or "en").split("-")[0][:5]
+        snips = [{"start": float(x["start"]), "dur": float(x.get("dur") or 0), "text": str(x["text"])[:500]}
+                 for x in d["snippets"][:6000] if str(x.get("text", "")).strip()]
+    except Exception:
+        raise HTTPException(400, "Subtitrlar notoʻgʻri.")
+    if not snips:
+        raise HTTPException(400, "Subtitrlar boʻsh.")
+    return snips, lang
+
 @app.post("/api/yt")
-def yt_start(url: str = Form(...), voice: str = Form("man")):
+def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = Form("")):
     vid = yt_id(url)
     if not vid:
         raise HTTPException(400, "Bu YouTube havolasi emas.")
     voice = "woman" if voice == "woman" else "man"
+    caps = parse_phone_captions(captions) if captions else None
     old = yt_cache.get((vid, voice))
-    if old and old in yt_jobs:
+    if old and old in yt_jobs and yt_jobs[old]["state"] != "error":
         return {"job_id": old, "video_id": vid}
     jid = uuid.uuid4().hex[:12]
     jdir = os.path.join(WORK, "yt_" + jid)
     os.makedirs(jdir)
     yt_jobs[jid] = {"dir": jdir, "vid": vid, "voice": voice, "state": "queued", "progress": 0,
                     "message": "Navbatda…", "error": None, "lines": [], "total": None,
-                    "lang": None, "updated": time.time()}
+                    "lang": None, "updated": time.time(), "captions": caps}
     yt_cache[(vid, voice)] = jid
     yt_queue.put(jid)
     return {"job_id": jid, "video_id": vid}
