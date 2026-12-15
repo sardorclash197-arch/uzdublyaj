@@ -68,6 +68,11 @@
         <label><input type="radio" name="ytvoice" value="man" checked>Erkak</label>
         <label><input type="radio" name="ytvoice" value="woman">Ayol</label>
       </div>
+      <label class="t" style="margin-top:14px">3. Uslub</label>
+      <div class="voices">
+        <label><input type="radio" name="ytstyle" value="informal" checked>Oddiy (soʻzlashuv)</label>
+        <label><input type="radio" name="ytstyle" value="formal">Rasmiy</label>
+      </div>
     </div>
     <button id="ytGo">Oʻzbekcha koʻrish</button>
 
@@ -210,6 +215,7 @@ async function startYt(url) {
   const fd = new FormData();
   fd.append("url", url);
   fd.append("voice", document.querySelector("input[name=ytvoice]:checked").value);
+  fd.append("style", document.querySelector("input[name=ytstyle]:checked").value);
   // In the Android app the phone itself reads the subtitles (YouTube blocks most servers).
   const vid = ytIdOf(url);
   if (window.UzNative && vid) {
