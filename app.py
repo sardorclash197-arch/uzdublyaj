@@ -302,6 +302,167 @@ def sound_of(word):
         return "-".join(LETTER_SOUNDS[c] for c in word)
     return respell_en(word)
 
+# ---------------------------------------------------------------- idioms and set phrases
+# Google translates English idioms word by word ("break a leg" -> "oyogʻingni sindir",
+# "it's a piece of cake" -> "bu bir boʻlak tort"). Before translation each idiom is replaced by
+# its plain meaning, so the Uzbek says what the speaker meant. A verb at the start of an idiom
+# keeps its tense: "spilled the beans" -> "told the secret".
+IDIOMS = [
+ # greetings and everyday chat
+ ("what's up", "how are you"), ("what is up", "how are you"), ("how's it going", "how are you"),
+ ("how are you doing", "how are you"), ("long time no see", "I have not seen you for a long time"),
+ ("you're welcome", "you are welcome"), ("no worries", "no problem"), ("no big deal", "it is not important"),
+ ("take care", "be well"), ("see you around", "see you later"), ("catch you later", "see you later"),
+ ("my bad", "my mistake"), ("my pleasure", "with pleasure"), ("never mind", "it does not matter"),
+ ("hang on", "wait a moment"), ("hold on", "wait a moment"), ("hang in there", "do not give up"),
+ ("chill out", "calm down"), ("cheer up", "do not be sad"), 
+ ("no way", "this cannot be true"), ("you bet", "of course"), ("sure thing", "of course"),
+ ("for real", "really"), ("i'm down", "I agree"), ("count me in", "I will join"), ("count me out", "I will not join"),
+ ("i'm all ears", "I am listening carefully"), ("guess what", "listen to this"), ("as a matter of fact", "in fact"),
+ ("to be honest", "honestly"), ("at the end of the day", "in the end"),
+ ("so far so good", "everything is good until now"), ("better late than never", "it is better to be late than never to do it"),
+ ("easier said than done", "it is easy to say but hard to do"), ("it's up to you", "you decide"),
+ ("it is up to you", "you decide"), ("up to you", "you decide"), ("that's the spirit", "well done, keep going"),
+ ("you know what", "listen"), 
+ ("you guys", "you all"), ("hey guys", "hello friends"), ("what's going on", "what is happening"),
+ ("let's go", "let us go"), ("here we go", "let us start"), ("there you go", "here it is"),
+ ("i'm good", "I am fine"), ("not bad", "quite good"), ("pretty good", "quite good"),
+ ("oh my god", "oh wow"), ("oh my gosh", "oh wow"), ("what the heck", "what is this"), ("holy cow", "wow"),
+ ("smash that like button", "press the like button"), ("hit the like button", "press the like button"),
+ ("hit subscribe", "subscribe"), ("hit the bell", "press the bell"),
+ # idioms with fixed form
+ ("a piece of cake", "very easy"), ("piece of cake", "very easy"), ("break a leg", "good luck"),
+ ("raining cats and dogs", "raining very heavily"), ("under the weather", "a little ill"),
+ ("once in a blue moon", "very rarely"), ("the last straw", "the final problem that made me lose patience"),
+ ("a blessing in disguise", "a good thing that first seemed bad"), ("the best of both worlds", "all the advantages"),
+ ("on the other hand", "however"), ("in the same boat", "in the same situation"), ("on the same page", "in agreement"),
+ ("on cloud nine", "very happy"), ("over the moon", "very happy"), ("down in the dumps", "very sad"),
+ ("out of the blue", "suddenly"), ("in a nutshell", "in short"), ("in the long run", "in the future"),
+ ("by heart", "from memory"), ("on the fence", "undecided"), ("in hot water", "in trouble"),
+ ("the elephant in the room", "the big problem that everyone ignores"), ("a dime a dozen", "very common"),
+ ("cost an arm and a leg", "be very expensive"), ("costs an arm and a leg", "is very expensive"),
+ ("an arm and a leg", "a lot of money"), ("worth every penny", "worth the money"),
+ ("on thin ice", "in a risky situation"), ("up in the air", "not decided yet"), ("all of a sudden", "suddenly"),
+ ("at the drop of a hat", "immediately"), ("in no time", "very quickly"), ("right away", "immediately"),
+ ("time flies", "time passes very quickly"), ("better safe than sorry", "it is better to be careful"),
+ ("actions speak louder than words", "what you do matters more than what you say"),
+ ("don't judge a book by its cover", "do not judge by appearance"),
+ ("practice makes perfect", "practice makes you better"), ("no pain, no gain", "without effort there is no success"),
+ ("every cloud has a silver lining", "every bad situation has something good"),
+ ("the ball is in your court", "now it is your decision"), ("the ball is in my court", "now it is my decision"),
+ ("a couch potato", "a lazy person who watches TV a lot"), ("couch potato", "lazy person who watches TV a lot"),
+ ("a night owl", "a person who stays awake late"), ("night owl", "person who stays awake late"),
+ ("an early bird", "a person who gets up early"), ("early bird", "person who gets up early"),
+ ("the apple of my eye", "the person I love most"), ("a pain in the neck", "very annoying"),
+ ("a big deal", "very important"), ("big deal", "important thing"), ("a game changer", "something that changes everything"),
+ ("game changer", "thing that changes everything"), ("a no-brainer", "a very easy decision"), ("no-brainer", "very easy decision"),
+ ("not my cup of tea", "not what I like"), ("my cup of tea", "what I like"), ("the real deal", "real and very good"),
+ ("hands down", "clearly"), ("for ages", "for a very long time"),
+ ("in the middle of nowhere", "very far from everything"), ("behind the scenes", "secretly, out of sight"),
+ ("left and right", "everywhere"), ("on the go", "very busy and moving"), 
+ ("low key", "a little, quietly"), ("lowkey", "a little, quietly"),
+ ("high key", "openly"), ("no cap", "honestly"), ("for sure", "certainly"), ("of all time", "in history"),
+ ("goes without saying", "is obvious"), ("it goes without saying", "it is obvious"),
+ ("long story short", "in short"), ("to make a long story short", "in short"),
+ ("the bottom line", "the main point"), ("bottom line", "main point"), ("from scratch", "from the beginning"),
+ ("rule of thumb", "general rule"), ("a rule of thumb", "a general rule"),
+ ("in a row", "one after another"), ("by the skin of my teeth", "only just"),
+ # idioms that start with a verb (the verb keeps its tense)
+ ("spill the beans", "tell the secret"), ("let the cat out of the bag", "tell the secret"),
+ ("hit the sack", "go to bed"), ("hit the hay", "go to bed"), ("hit the road", "leave"),
+ ("hit the books", "study hard"), ("hit the nail on the head", "say exactly the right thing"),
+ ("kill two birds with one stone", "do two things at once"), ("cut corners", "do something cheaply and badly"),
+ ("call it a day", "stop working for today"), ("call it a night", "stop for tonight"),
+ ("pull someone's leg", "joke with someone"), ("pull my leg", "joke with me"), ("pulling my leg", "joking with me"),
+ ("pull your leg", "joke with you"), ("bite the bullet", "do the hard thing bravely"),
+ ("break the ice", "start a friendly conversation"), ("beat around the bush", "avoid saying something directly"),
+ ("cost a fortune", "be very expensive"), ("get out of hand", "become uncontrollable"),
+ ("get the hang of", "learn how to do"), ("get cold feet", "become nervous and want to stop"),
+ ("give someone a hand", "help someone"), ("give me a hand", "help me"), ("give you a hand", "help you"),
+ ("lend a hand", "help"), ("go the extra mile", "do more than expected"),
+ ("keep an eye on", "watch carefully"), ("keep in touch", "stay in contact"), ("keep it up", "continue like this"),
+ ("keep your chin up", "stay positive"), ("let it go", "forget about it"), ("make ends meet", "earn just enough money to live"),
+ ("miss the boat", "miss the chance"), ("see eye to eye", "agree"), ("sit on the fence", "not decide"),
+ ("take it easy", "relax"), ("take a rain check", "do it another time"), ("take with a grain of salt", "not fully believe"),
+ ("feel blue", "feel sad"), ("feel under the weather", "feel a little ill"), ("burn the midnight oil", "work late at night"),
+ ("hang out", "spend time together"), ("hanging out", "spending time together"),
+ ("figure out", "understand"), ("find out", "learn"), ("run out of", "have no more"),
+ ("give up", "stop trying"), ("pass away", "die"), ("kick the bucket", "die"),
+ ("blow my mind", "amaze me"), ("blew my mind", "amazed me"), ("mind blowing", "amazing"), ("mind-blowing", "amazing"),
+ ("freak out", "panic"), ("chill out", "relax"), ("show off", "boast"), ("mess up", "make a mistake"),
+ ("screw up", "make a mistake"), ("check out", "look at"), ("look forward to", "wait happily for"),
+ ("make sense", "be logical"), ("make up your mind", "decide"), ("make up my mind", "decide"),
+ ("go viral", "become very popular online"), ("went viral", "became very popular online"),
+ ("hit the jackpot", "have great success"),
+ ("drive me crazy", "annoy me very much"), ("drives me crazy", "annoys me very much"),
+ ("drive you crazy", "annoy you very much"), ("you rock", "you are great"), ("that rocks", "that is great"),
+ ("it sucks", "it is bad"), ("that sucks", "that is bad"), ("this sucks", "this is bad"),
+ ("i'm broke", "I have no money"), ("we're broke", "we have no money"), ("i'm starving", "I am very hungry"),
+ ("i'm dead", "I am laughing a lot"),
+]
+VERB_FORMS = {  # base: (3rd person, past, -ing)
+ "be": ("is", "was", "being"), "go": ("goes", "went", "going"), "get": ("gets", "got", "getting"),
+ "hit": ("hits", "hit", "hitting"), "cut": ("cuts", "cut", "cutting"), "let": ("lets", "let", "letting"),
+ "cost": ("costs", "cost", "costing"), "bite": ("bites", "bit", "biting"), "break": ("breaks", "broke", "breaking"),
+ "beat": ("beats", "beat", "beating"), "give": ("gives", "gave", "giving"), "keep": ("keeps", "kept", "keeping"),
+ "lend": ("lends", "lent", "lending"), "make": ("makes", "made", "making"), "see": ("sees", "saw", "seeing"),
+ "sit": ("sits", "sat", "sitting"), "take": ("takes", "took", "taking"), "feel": ("feels", "felt", "feeling"),
+ "burn": ("burns", "burned", "burning"), "hang": ("hangs", "hung", "hanging"), "find": ("finds", "found", "finding"),
+ "run": ("runs", "ran", "running"), "blow": ("blows", "blew", "blowing"), "show": ("shows", "showed", "showing"),
+ "drive": ("drives", "drove", "driving"), "tell": ("tells", "told", "telling"), "do": ("does", "did", "doing"),
+ "say": ("says", "said", "saying"), "spill": ("spills", "spilled", "spilling"), "pull": ("pulls", "pulled", "pulling"),
+ "kill": ("kills", "killed", "killing"), "call": ("calls", "called", "calling"), "miss": ("misses", "missed", "missing"),
+ "stop": ("stops", "stopped", "stopping"), "study": ("studies", "studied", "studying"), "leave": ("leaves", "left", "leaving"),
+ "become": ("becomes", "became", "becoming"), "help": ("helps", "helped", "helping"), "watch": ("watches", "watched", "watching"),
+ "learn": ("learns", "learned", "learning"), "joke": ("jokes", "joked", "joking"), "die": ("dies", "died", "dying"),
+ "panic": ("panics", "panicked", "panicking"), "refuse": ("refuses", "refused", "refusing"), "agree": ("agrees", "agreed", "agreeing"),
+ "relax": ("relaxes", "relaxed", "relaxing"), "decide": ("decides", "decided", "deciding"), "understand": ("understands", "understood", "understanding"),
+ "earn": ("earns", "earned", "earning"), "work": ("works", "worked", "working"), "start": ("starts", "started", "starting"),
+ "avoid": ("avoids", "avoided", "avoiding"), "spend": ("spends", "spent", "spending"), "stay": ("stays", "stayed", "staying"),
+ "exercise": ("exercises", "exercised", "exercising"), "have": ("has", "had", "having"), "wait": ("waits", "waited", "waiting"),
+ "boast": ("boasts", "boasted", "boasting"), "look": ("looks", "looked", "looking"), "amaze": ("amazes", "amazed", "amazing"),
+ "annoy": ("annoys", "annoyed", "annoying"), "forget": ("forgets", "forgot", "forgetting"), "continue": ("continues", "continued", "continuing"),
+ "pass": ("passes", "passed", "passing"), "kick": ("kicks", "kicked", "kicking"), "freak": ("freaks", "freaked", "freaking"),
+ "mess": ("messes", "messed", "messing"), "screw": ("screws", "screwed", "screwing"), "check": ("checks", "checked", "checking"),
+ "figure": ("figures", "figured", "figuring"), "turn": ("turns", "turned", "turning"), "lose": ("loses", "lost", "losing"),
+ "press": ("presses", "pressed", "pressing"), "smash": ("smashes", "smashed", "smashing"),
+}
+
+def _idiom_regex():
+    pats = []
+    for en, plain in IDIOMS:
+        w = en.split(" ", 1)
+        en_esc = re.escape(en).replace("'", "['’]").replace(r"\ ", r"\s+")
+        if w[0] in VERB_FORMS and len(w) == 2:
+            s3, past, ing = VERB_FORMS[w[0]]
+            rest = re.escape(w[1]).replace("'", "['’]").replace(r"\ ", r"\s+")
+            forms = sorted({w[0], s3, past, ing}, key=len, reverse=True)
+            pats.append((re.compile(r"\b(" + "|".join(map(re.escape, forms)) + r")\s+" + rest + r"\b", re.I), en, plain))
+        else:
+            pats.append((re.compile(r"(?<![\w'’])" + en_esc + r"(?![\w'’])", re.I), en, plain))
+    pats.sort(key=lambda p: -len(p[1]))          # longest idiom first
+    return pats
+IDIOM_RE = _idiom_regex()
+
+def plain_idioms(t):
+    for rx, en, plain in IDIOM_RE:
+        def one(m):
+            p = plain
+            first = en.split(" ", 1)[0]
+            if first in VERB_FORMS and " " in en:
+                used = m.group(1).lower()
+                s3, past, ing = VERB_FORMS[first]
+                pv, prest = (plain.split(" ", 1) + [""])[:2]
+                if pv in VERB_FORMS:
+                    ps3, ppast, ping = VERB_FORMS[pv]
+                    pv = {s3: ps3, past: ppast, ing: ping}.get(used, pv)
+                    p = (pv + " " + prest).strip()
+            if m.group(0)[:1].isupper():
+                p = p[:1].upper() + p[1:]
+            return p
+        t = rx.sub(one, t)
+    return t
+
 # ---------------------------------------------------------------- passive -> active
 # "The house was built by my father" comes out of Google as bookish Uzbek
 # ("Uy otam tomonidan qurilgan"). People say "Uyni otam qurgan", so before translation
@@ -931,7 +1092,7 @@ def yt_process(jid):
                 return
             part = lines[i:i + 8]
             src = [l["text"] for l in part]
-            uz = src if lang == "uz" else translate_all(protect_names([passive_to_active(x) for x in src])
+            uz = src if lang == "uz" else translate_all(protect_names([passive_to_active(plain_idioms(x)) for x in src])
                                                         if lang == "en" else src,
                                                         lang, lambda f: None)
             if lang != "uz" and not any(u.strip() for u in uz):
@@ -1085,7 +1246,7 @@ def yt_merge(captions: str = Form(...)):
     lines = merge_lines(snips)
     texts = [fix_names(l["text"]) for l in lines]
     if lang.startswith("en"):
-        texts = protect_names([passive_to_active(t) for t in texts])
+        texts = protect_names([passive_to_active(plain_idioms(t)) for t in texts])
     return {"lang": lang, "lines": [{"start": round(l["start"], 2), "end": round(l["end"], 2),
                                      "text": t} for l, t in zip(lines, texts)]}
 
