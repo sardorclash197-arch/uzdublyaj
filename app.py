@@ -655,29 +655,64 @@ def get_captions(vid):
                 for x in pick.fetch()]
     return snippets, pick.language_code.split("-")[0]
 
+FILLER = re.compile(r"(?:u+m+|u+h+|u+h+m+|e+r+m+|h+m+|m+h*m+)[,.]?", re.I)
+
 def merge_lines(snips):
-    """Join caption pieces into sentence-sized lines (automatic captions come in fragments)."""
-    lines, cur = [], None
+    """Cut the subtitles into whole sentences, each with the time its first word is spoken.
+    Caption pieces split sentences anywhere ("...and when I get them," / "I can be better"),
+    and half sentences translate badly, so words are re-joined and split at . ! ? instead.
+    Captions without punctuation (YouTube's automatic ones) are split at pauses."""
+    words = []                                   # (word, time it is spoken)
     for s in snips:
         t = NOISE.sub(" ", s["text"].replace("\n", " "))
-        t = re.sub(r"\s+", " ", t).strip()
-        if not t:
-            continue
-        end = s["start"] + max(s["dur"], 0.3)
-        if cur and (s["start"] - cur["end"] > 1.5 or cur["end"] - cur["start"] > 9
-                    or len(cur["text"].split()) > 28 or re.search(r"[.!?…]$", cur["text"])):
-            lines.append(cur); cur = None
-        if cur is None:
-            cur = {"start": s["start"], "end": end, "text": t}
+        ws = re.sub(r"\s+", " ", t).strip().split()
+        dur = max(s["dur"], 0.3)
+        for k, w in enumerate(ws):
+            if FILLER.fullmatch(w):
+                continue                                 # "um", "uh": nothing to translate
+            words.append((w, s["start"] + dur * k / max(len(ws), 1)))
+    if not words:
+        return []
+    punctuated = sum(bool(re.search(r"[.!?…]$", w)) for w, _ in words) >= max(2, len(words) // 60)
+    max_len, max_words = (14.0, 40) if punctuated else (7.0, 20)
+    short = re.compile(r"^(mr|mrs|ms|dr|st|vs|jr|sr|etc|no)\.$", re.I)   # not sentence ends
+
+    lines, cur = [], []
+    def flush():
+        if cur:
+            lines.append({"start": cur[0][1], "end": cur[-1][1] + 0.6,
+                          "text": " ".join(w for w, _ in cur)})
+            cur.clear()
+    for i, (w, t) in enumerate(words):
+        if cur and not punctuated and t - cur[-1][1] > 1.2:
+            flush()                                      # a pause ends a line in unpunctuated captions
+        cur.append((w, t))
+        ends = bool(re.search(r"[.!?…][\"')\]]*$", w)) and not short.match(w)
+        too_long = cur[-1][1] - cur[0][1] > max_len or len(cur) >= max_words
+        if ends and len(cur) >= 3:
+            flush()
+        elif too_long:
+            # cut after the last comma if there is one, so the line still reads naturally
+            cut = max((k for k, (x, _) in enumerate(cur[:-1]) if x.endswith((",", ";", ":"))), default=None)
+            if cut is not None and cut >= 3:
+                rest = cur[cut + 1:]
+                del cur[cut + 1:]
+                flush()
+                cur.extend(rest)
+            else:
+                flush()
+    flush()
+    # very short pieces ("Oh." / "Yeah.") join the next line
+    out = []
+    for l in lines:
+        if out and len(out[-1]["text"].split()) < 3 and l["start"] - out[-1]["end"] < 1.0:
+            out[-1]["text"] += " " + l["text"]
+            out[-1]["end"] = l["end"]
         else:
-            cur["text"] += " " + t
-            cur["end"] = max(cur["end"], end)
-    if cur:
-        lines.append(cur)
-    # automatic captions overlap: a line ends where the next one starts
-    for a, b in zip(lines, lines[1:]):
+            out.append(l)
+    for a, b in zip(out, out[1:]):
         a["end"] = min(a["end"], b["start"])
-    return lines[:YT_MAX_LINES]
+    return out[:YT_MAX_LINES]
 
 def loud_clip(src, dst):
     run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-af",
