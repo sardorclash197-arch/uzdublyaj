@@ -127,6 +127,100 @@ def looks_broken(src, uz):
         return True
     return len(words) > 4 and len(set(words)) / len(words) < 0.5
 
+# ---------------------------------------------------------------- English names -> Uzbek sound
+# The Uzbek voice reads Latin letters the Uzbek way, so English names are rewritten as they
+# sound before speaking (subtitles keep the real spelling): McDonald's -> Makdonalds.
+NAME_SOUNDS = {
+    "mcdonald's": "Makdonalds", "mcdonalds": "Makdonalds", "iphone": "Ayfon", "ipad": "Aypad",
+    "youtube": "Yutub", "google": "Gugl", "microsoft": "Maykrosoft", "apple": "Eppl",
+    "facebook": "Feysbuk", "instagram": "Instagram", "tiktok": "Tiktok", "whatsapp": "Votsap",
+    "netflix": "Netfliks", "amazon": "Amazon", "coca-cola": "Koka-Kola", "pepsi": "Pepsi",
+    "kfc": "Key-Ef-Si", "nike": "Nayk", "adidas": "Adidas", "playstation": "Pleysteyshn",
+    "xbox": "Iksboks", "starbucks": "Starbaks", "burger": "Burger", "king": "King", "pizza": "Pitsa",
+    "hut": "Xat", "walmart": "Volmart", "snickers": "Snikers", "nutella": "Nutella", "hot": "Xot",
+    "pocket": "Poket", "pockets": "Pokets", "chatgpt": "Chat-Ji-Pi-Ti", "openai": "Open-Ey-Ay",
+    "twitter": "Tvitter", "elon": "Ilon", "musk": "Mask", "steve": "Stiv", "jobs": "Jobs",
+    "bill": "Bill", "gates": "Geyts", "michael": "Maykl", "john": "Jon", "james": "Jeyms",
+    "david": "Deyvid", "mark": "Mark", "jack": "Jek", "mike": "Mayk", "chris": "Kris",
+    "kevin": "Kevin", "brian": "Brayan", "ryan": "Rayan", "jessica": "Jessika", "sarah": "Sera",
+    "emma": "Emma", "olivia": "Oliviya", "sophia": "Sofiya", "charlie": "Charli", "george": "Jorj",
+    "joe": "Jo", "jason": "Jeyson", "justin": "Jastin", "taylor": "Teylor", "smith": "Smit",
+    "johnson": "Jonson", "williams": "Uilyams", "william": "Uilyam", "brown": "Braun",
+    "jones": "Jouns", "donald": "Donald", "trump": "Tramp", "biden": "Bayden", "obama": "Obama",
+    "harry": "Harri", "potter": "Potter", "spider-man": "Spayder-Men", "batman": "Betmen",
+    "superman": "Supermen", "marvel": "Marvel", "disney": "Dizni", "mickey": "Mikki",
+    "mrbeast": "Mister Bist", "minecraft": "Maynkraft", "fortnite": "Fortnayt", "roblox": "Roblox",
+    "windows": "Uindous", "android": "Android", "bluetooth": "Blutus", "wifi": "Vay-Fay",
+    "wi-fi": "Vay-Fay", "chrome": "Krom", "gmail": "Jimeyl", "uber": "Uber", "spotify": "Spotifay",
+    "zoom": "Zum", "telegram": "Telegram", "excel": "Eksel", "powerpoint": "Pauerpoynt",
+    "lamborghini": "Lamborgini", "ferrari": "Ferrari", "toyota": "Toyota", "bmw": "Bi-Em-Dablyu",
+    "mercedes": "Mersedes", "nvidia": "Envidiya", "intel": "Intel", "tesla": "Tesla",
+    "samsung": "Samsung", "new": "Nyu", "york": "York", "hollywood": "Gollivud", "nasa": "Nasa",
+    "ai": "Ey-Ay", "usa": "Yu-Es-Ey", "ceo": "Si-I-O", "ok": "Okey", "okay": "Okey",
+}
+LETTER_SOUNDS = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    ["Ey", "Bi", "Si", "Di", "I", "Ef", "Ji", "Eych", "Ay", "Jey", "Key", "El", "Em", "En", "Ou",
+     "Pi", "Kyu", "Ar", "Es", "Ti", "Yu", "Vi", "Dablyu", "Eks", "Vay", "Zi"]))
+
+def respell_en(word):
+    """Rough English -> Uzbek spelling of how a name sounds (for words not in NAME_SOUNDS)."""
+    w = word.lower().replace("’", "'").replace("ʼ", "'")
+    if w.endswith("'s"):
+        w = w[:-2] + "s"
+    w = w.replace("'", "")
+    w = re.sub(r"c(?=[eiy])", "s", w)                    # Bruce, Peace, Cisco
+    # silent final e makes the vowel before it long: Mike -> Mayk, Kate -> Keyt, Jones -> Jouns
+    long_v = lambda prev, v: "u" if v == "u" and prev in "rlj" else \
+        {"a": "ey", "e": "i", "i": "ay", "o": "ou", "u": "yu"}[v]
+    w = re.sub(r"(^|[^aeiou])([aeiou])([bcdfgklmnprstvz])e(s?)$",
+               lambda m: m.group(1) + long_v(m.group(1), m.group(2)) + m.group(3) + m.group(4), w)
+    if len(w) > 3:
+        w = re.sub(r"(?<=[^aeiou])e(s?)$", r"\1", w)    # other silent final e: Peace -> Pis
+    pairs = [("tion", "shn"), ("sion", "jn"), ("igh", "ay"), ("ph", "f"), ("th", "t"),
+             ("ck", "k"), ("qu", "kv"), ("wh", "v"), ("gh", ""), ("ee", "i"), ("ea", "i"),
+             ("oo", "u"), ("ou", "au"), ("ow", "au"), ("aw", "o"), ("au", "o"), ("oa", "ou"),
+             ("ai", "ey"), ("ay", "ey"), ("x", "ks"), ("w", "v")]
+    table = dict(pairs)                                   # one pass: a result is never re-replaced
+    w = re.sub("|".join(re.escape(a) for a, _ in pairs), lambda m: table[m.group(0)], w)
+    w = re.sub(r"c(?!h)", "k", w)                         # keep "ch" (Chicago -> Chikago)
+    w = re.sub(r"ey$|(?<=[^aeiou])y$", "i", w)
+    w = re.sub(r"([bdfgklmnprstvz])\1", r"\1", w)        # double letters -> single
+    return w[:1].upper() + w[1:] if w else word
+
+def sound_of(word):
+    key = word.lower().replace("’", "'").replace("ʼ", "'")
+    if key in NAME_SOUNDS:
+        return NAME_SOUNDS[key]
+    if re.fullmatch(r"[A-Z]{2,5}", word):                 # NASA-style words spelled letter by letter
+        return "-".join(LETTER_SOUNDS[c] for c in word)
+    return respell_en(word)
+
+def speak_names(uz, src):
+    """Spoken copy of an Uzbek line: English names that the translation kept from the source
+    (or known brands) are rewritten as they sound. Uzbek suffixes stay: McDonald'sga -> Makdonaldsga."""
+    norm = lambda s: s.lower().replace("’", "'").replace("ʼ", "'")
+    names = {norm(w) for w in re.findall(r"[A-Za-z][A-Za-z'’ʼ-]*", src or "")
+             if any(c.isupper() for c in w)}
+    names |= {k for k in NAME_SOUNDS if "'" in k or k.isalpha()}
+
+    def fix(m):
+        tok = m.group(0)
+        low = norm(tok)
+        best = ""
+        for n in names:                                  # longest known name at the start of the word
+            if low.startswith(n) and len(n) > len(best):
+                best = n
+        if not best or (best not in NAME_SOUNDS and not any(c.isupper() for c in tok)):
+            return tok
+        if best in NAME_SOUNDS and best not in {norm(x) for x in re.findall(r"[A-Za-z'’ʼ-]+", src or "")} \
+                and tok[:1].islower():
+            return tok                                   # an ordinary Uzbek word, not a name
+        if best in ("new", "york", "king", "hot", "hut", "burger", "pizza", "bill", "mark", "jobs",
+                    "ok", "okay", "ai") and best not in {norm(x) for x in re.findall(r"[A-Za-z'’ʼ-]+", src or "")}:
+            return tok
+        return sound_of(tok[:len(best)]) + tok[len(best):]
+    return re.sub(r"[A-Za-z][A-Za-z'’ʼ-]*", fix, uz)
+
 # ---------------------------------------------------------------- pipeline steps
 def run(cmd):
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -373,7 +467,8 @@ def process(jid):
     uz_lines = [normalize_uz(u) for u in uz]
 
     p = stage(65, 90, "Oʻzbekcha ovoz yaratilmoqda…")
-    voice_wav, made = build_voice_track(jdir, segs, uz_lines, voices, int(dur * 1000), p)
+    spoken = [speak_names(u, s["text"]) for s, u in zip(segs, uz_lines)]
+    voice_wav, made = build_voice_track(jdir, segs, spoken, voices, int(dur * 1000), p)
     if made == 0:
         raise RuntimeError("Ovoz yaratib boʻlmadi. Birozdan keyin qayta urinib koʻring.")
 
@@ -516,7 +611,7 @@ def yt_process(jid):
             n = i + k
             u = normalize_uz(u)
             raw, clip = os.path.join(j["dir"], f"r{n}.mp3"), os.path.join(j["dir"], f"c{n}.mp3")
-            ok = bool(u.strip(" .")) and tts(u, voice, raw)
+            ok = bool(u.strip(" .")) and tts(speak_names(u, l.get("src", l["text"])), voice, raw)
             if ok:
                 try:
                     loud_clip(raw, clip)
