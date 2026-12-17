@@ -212,15 +212,17 @@ async function startYt(url) {
   url = (url || "").trim();
   if (!url) { alert("YouTube havolasini kiriting."); return; }
   $("#ytGo").disabled = true;
+  let S = null;                                           // state of a video that is still being translated
+  const gen = Y.gen = (Y.gen || 0) + 1;
   // Translate on the phone in small batches: if Google refuses one batch (too many requests),
   // only that batch is tried again after a pause, and lines that came back empty are retried,
   // so no part of a long video is left untranslated.
-  async function translateAll(texts, lang) {
+  async function translateAll(texts, lang, quiet) {
     const out = new Array(texts.length).fill("");
     const pause = ms => new Promise(z => setTimeout(z, ms));
     const B = 40;
     for (let i = 0; i < texts.length; i += B) {
-      $("#ytGo").textContent = "Tarjima qilinmoqda… " + Math.round(i / texts.length * 100) + "%";
+      if (!quiet) $("#ytGo").textContent = "Tarjima qilinmoqda… " + Math.round(i / texts.length * 100) + "%";
       const part = texts.slice(i, i + B);
       for (let a = 0; a < 4; a++) {
         let t = null;
@@ -263,10 +265,25 @@ async function startYt(url) {
       try {
         const mf = new FormData(); mf.append("captions", JSON.stringify(payload));
         const m = await (await fetch("api/yt/merge", { method: "POST", body: mf })).json();
-        const t = await translateAll(m.lines.map(l => l.text), c.lang);
+        const FIRST = 25;                                    // start after these; translate the rest while watching
+        const head = m.lines.slice(0, FIRST);
+        const t = await translateAll(head.map(l => l.text), c.lang);
         if (t.ok && t.lines.some(x => x && x.trim())) {
-          payload = { lang: "uz", merged: true, snippets: m.lines.map((l, i) => ({
-            start: l.start, end: l.end, dur: l.end - l.start, text: t.lines[i] || "", src: l.text })) };
+          const mk = (l, x) => ({ start: l.start, end: l.end, dur: l.end - l.start, text: x || "", src: l.text });
+          payload = { lang: "uz", merged: true, snippets: head.map((l, i) => mk(l, t.lines[i])) };
+          if (m.lines.length > FIRST) {
+            S = { all: payload.snippets.slice(), first: FIRST, have: FIRST, tdone: false };
+            fd.append("stream", "1"); fd.append("total", String(m.lines.length));
+            const rest = m.lines.slice(FIRST), mySt = S;
+            (async () => {                                  // background: the rest of the video
+              for (let i = 0; i < rest.length && Y.gen === gen; i += 30) {
+                const part = rest.slice(i, i + 30);
+                const tt = await translateAll(part.map(l => l.text), c.lang, true);
+                part.forEach((l, k) => mySt.all.push(mk(l, tt.lines[k])));
+              }
+              mySt.tdone = true;
+            })();
+          }
         }
       } catch (e) {}
     }
@@ -279,7 +296,8 @@ async function startYt(url) {
   $("#ytGo").disabled = false;
   if (!r.ok) { alert(j.detail || "Xatolik"); return; }
   Object.assign(Y, { job: j.job_id, lines: [], done: false, cur: -1, started: false, waiting: false,
-                     form: fd, retries: 0 });
+                     form: fd, retries: 0, s: S || null });
+  if (S) pushRest(S);
   Y.voice.pause();
   $("#ytBox").hidden = false; $("#sub").textContent = ""; $("#orig").textContent = "";
   $("#ytPlay").hidden = false; $("#ytSrt").hidden = true;
@@ -298,6 +316,31 @@ async function startYt(url) {
   ytPoll(Y.job);
 }
 
+// sends the sentences that were translated after the video started to the server
+async function pushRest(S) {
+  const pause = ms => new Promise(z => setTimeout(z, ms));
+  while (Y.s === S) {
+    try {
+      const n = S.all.length;
+      if (S.have < n || S.tdone) {
+        const chunk = S.all.slice(S.have, S.have + 60);
+        const last = S.tdone && S.have + chunk.length >= n;
+        const f = new FormData();
+        f.append("captions", JSON.stringify({ lang: "uz", merged: true, snippets: chunk }));
+        f.append("offset", String(S.have)); f.append("final", last ? "1" : "");
+        const r = await fetch("api/yt/" + Y.job + "/append", { method: "POST", body: f });
+        if (r.ok) {
+          const j = await r.json();
+          S.have = Math.max(S.have, j.have);
+          if (j.final || (last && S.have >= n)) return;
+          if (S.have < n) continue;                           // more to send right away
+        }
+      }
+    } catch (e) {}
+    await pause(1200);
+  }
+}
+
 async function ytPoll(id) {
   if (id !== Y.job) return;               // a newer video was opened
   try {
@@ -307,7 +350,11 @@ async function ytPoll(id) {
       Y.retries++;
       ytMsg("Davom ettirilmoqda…", null);
       const r2 = await fetch("api/yt", { method: "POST", body: Y.form });
-      if (r2.ok) { Y.job = (await r2.json()).job_id; setTimeout(() => ytPoll(Y.job), 2000); return; }
+      if (r2.ok) {
+        Y.job = (await r2.json()).job_id;
+        if (Y.s) Y.s.have = Y.s.first;                        // the new job has only the first sentences: send the rest again
+        setTimeout(() => ytPoll(Y.job), 2000); return;
+      }
     }
     const j = await r.json();
     if (!r.ok) { ytMsg(j.detail || "Xatolik", null, true); return; }
@@ -389,6 +436,9 @@ setInterval(() => {
   if (k < 0) { $("#sub").textContent = ""; return; }
   if (k !== Y.cur) playLine(k, t);       // reached normally, or after a jump (starts mid-clip)
 }, 150);
+
+// the free server falls asleep after 15 minutes without visitors: a small ping keeps it awake while the app is open
+setInterval(() => { fetch("api/health").catch(() => {}); }, 8 * 60 * 1000);
 
 /* ---------- light server: upload mode may be switched off ---------- */
 fetch("api/health").then(r => r.json()).then(h => {
