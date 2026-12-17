@@ -167,7 +167,7 @@ INFORMAL_WORDS = [
     ("tanovul qilish", "yeyish"), ("tanovul qiling", "yeng"), ("istiqomat qiladi", "yashaydi"),
     ("istiqomat qilgan", "yashagan"), ("istiqomat qildi", "yashadi"), ("istiqomat qilaman", "yashayman"),
     ("istiqomat qilamiz", "yashaymiz"), ("murojaat qildi", "soʻradi"), ("murojaat qiling", "soʻrang"),
-    ("ajoyib tarzda", "zoʻr"), ("aytib oʻtish joizki", "aytish kerakki"), ("shuni taʼkidlash kerakki", "aytish kerakki"),
+    ("ajoyib tarzda", "zoʻr"), ("ajoyib", "zoʻr"), ("ajoyibdir", "zoʻr"), ("ajoyibku", "zoʻrku"), ("aytib oʻtish joizki", "aytish kerakki"), ("shuni taʼkidlash kerakki", "aytish kerakki"),
     ("koʻrib chiqamiz", "koʻramiz"), ("koʻrib chiqaylik", "koʻraylik"), ("hurmatli tomoshabinlar", "aziz doʻstlar"),
 ]
 
@@ -428,6 +428,136 @@ VERB_FORMS = {  # base: (3rd person, past, -ing)
  "press": ("presses", "pressed", "pressing"), "smash": ("smashes", "smashed", "smashing"),
 }
 
+
+IDIOMS_MORE = [
+ # YouTube talk
+ ("link in the description", "the link is under the video"), ("in the description below", "under the video"),
+ ("down below", "below"), ("stay tuned", "wait for the next part"), ("without further ado", "let us start"),
+ ("let's dive in", "let us start"), ("let's get started", "let us start"), ("let's jump into it", "let us start"),
+ ("buckle up", "get ready"), ("sit back and relax", "relax and watch"), ("let me know in the comments", "write to me in the comments"),
+ ("what's good", "how are you"), ("that's a wrap", "it is finished"), ("hit that bell icon", "press the bell"),
+ # everyday
+ ("it's a deal", "agreed"), ("oh well", "it cannot be helped"), ("fair enough", "that is reasonable"),
+ ("good for you", "I am happy for you"), ("get a grip", "control yourself"), ("get real", "be realistic"),
+ ("go for it", "do it"), ("hang tight", "wait"), ("holy moly", "wow"), ("holy smoke", "wow"), ("no kidding", "really"),
+ ("tell me about it", "I completely agree"), ("no offense", "do not be offended"),
+ ("just kidding", "I am joking"), ("i'm kidding", "I am joking"), ("you can say that again", "I completely agree"),
+ ("you name it", "anything"), ("your guess is as good as mine", "I do not know either"), ("heads up", "attention"),
+ ("fingers crossed", "good luck"), ("keep your fingers crossed", "hope for good luck"),
+ ("all set", "ready"), ("good to go", "ready"), ("my treat", "I will pay"), ("it's on me", "I will pay"),
+ ("bottoms up", "drink it all"), ("for the record", "to be clear"), ("off the record", "unofficially"),
+ ("on the record", "officially"), ("in a pinch", "in a difficult situation"), ("in a jiffy", "very quickly"),
+ ("in a flash", "very quickly"), ("all in all", "overall"), ("needless to say", "obviously"),
+ ("sooner or later", "someday"), ("more or less", "approximately"), ("so to speak", "in a way"),
+ ("that being said", "however"), ("on top of that", "also"), ("so what", "it does not matter"),
+ ("pain in the butt", "very annoying"), ("last but not least", "finally, and equally important"),
+ ("once and for all", "finally and completely"), ("out of the question", "impossible"),
+ ("out of this world", "wonderful"), ("over the top", "too much"), ("run of the mill", "ordinary"),
+ ("second to none", "the best"), ("by and large", "mostly"), ("neck and neck", "equal in a race"),
+ ("no strings attached", "without conditions"), ("on edge", "nervous"), ("on a roll", "having a lot of success"),
+ ("under the radar", "unnoticed"), ("up to speed", "informed about the latest"), ("water under the bridge", "past and forgotten"),
+ ("to each their own", "everyone has their own taste"), ("touch and go", "uncertain and dangerous"),
+ ("two peas in a pod", "very similar"), ("the tip of the iceberg", "only a small part of a big problem"),
+ ("the whole nine yards", "everything"), ("a hot potato", "a difficult, controversial subject"),
+ ("back to square one", "back to the beginning"), ("come rain or shine", "whatever happens"),
+ ("a change of heart", "a change of mind"), ("devil's advocate", "a person who argues the opposite on purpose"),
+ ("easy as pie", "very easy"), ("fit as a fiddle", "very healthy"), ("good riddance", "I am glad that you are gone"),
+ ("hit and miss", "sometimes good, sometimes bad"), ("hold your horses", "wait and be patient"),
+ ("in over my head", "in a situation too difficult for me"), ("in the nick of time", "just in time"),
+ ("it takes two to tango", "both people are responsible"), ("let sleeping dogs lie", "do not disturb a quiet problem"),
+ ("level playing field", "fair conditions"), ("light at the end of the tunnel", "hope after a hard time"),
+ ("like a fish out of water", "uncomfortable in a new place"), ("live and learn", "we learn from experience"),
+ ("look before you leap", "think before you act"), ("money doesn't grow on trees", "money is not easy to get"),
+ ("not the sharpest tool in the shed", "not very clever"), ("saved by the bell", "saved at the last moment"),
+ ("speak of the devil", "we were just talking about this person"), ("straight from the horse's mouth", "directly from the source"),
+ ("take it or leave it", "accept it or do not"), ("the early bird catches the worm", "who starts early succeeds"),
+ ("don't put all your eggs in one basket", "do not risk everything on one thing"),
+ ("don't count your chickens before they hatch", "do not be sure of success before it happens"),
+ ("a taste of your own medicine", "the same bad treatment you gave others"),
+ ("break even", "have no profit and no loss"),
+ ("cash cow", "a very profitable thing"), ("dirt cheap", "very cheap"), ("a rip-off", "an unfair price"), ("rip-off", "unfair price"),
+ ("sell like hot cakes", "sell very quickly"), ("pay through the nose", "pay too much"),
+ ("bring home the bacon", "earn money for the family"), ("tighten your belt", "spend less money"),
+ ("tighten my belt", "spend less money"), ("make a killing", "earn a lot of money quickly"),
+ ("have a blast", "have a lot of fun"), ("have a ball", "have a lot of fun"), ("hit the ceiling", "become very angry"),
+ ("hit the roof", "become very angry"), ("go bananas", "become very excited or angry"), ("go all out", "do everything possible"),
+ ("bend over backwards", "try very hard"), ("bite off more than you can chew", "try to do too much"),
+ ("bark up the wrong tree", "be mistaken"), ("call the shots", "make the decisions"), ("cut to the chase", "come to the main point"),
+ ("cry over spilled milk", "be sad about something that cannot change"), ("drop the ball", "fail"),
+ ("face the music", "accept the punishment"), ("get your act together", "organize yourself"),
+ ("give it a shot", "try it"), ("jump on the bandwagon", "join what is popular"), ("jump the gun", "do something too early"),
+ ("know the ropes", "know how things work"), ("play it by ear", "decide step by step"), ("pull yourself together", "calm down"),
+ ("put your foot in your mouth", "say something embarrassing"), ("read between the lines", "understand the hidden meaning"),
+ ("rock the boat", "cause trouble"), ("sit tight", "wait patiently"), ("sleep like a baby", "sleep very well"),
+ ("sleep like a log", "sleep very well"), ("steal the show", "be the most impressive"), ("take the plunge", "make a big decision and do it"),
+ ("throw in the towel", "stop trying"), ("tie the knot", "get married"), ("wrap it up", "finish"),
+ ("add insult to injury", "make a bad situation even worse"),
+ ("crack the code", "find the solution"), ("cost a pretty penny", "be very expensive"), ("make it big", "become very successful"),
+ ("hit it off", "become friends quickly"), ("hit rock bottom", "reach the worst point"), ("shoot the breeze", "chat"),
+ ("kill time", "pass the time"), ("lose your temper", "become very angry"), ("lose my temper", "become very angry"),
+ ("out of the woods", "out of danger"), ("a long shot", "a very small chance"), ("a close call", "a narrow escape"),
+ ("a wake-up call", "a warning that makes you change"), ("a golden opportunity", "a perfect chance"),
+ ("a slap on the wrist", "a very light punishment"), ("a steep learning curve", "something hard to learn at first"),
+ ("the black sheep", "the person who is different from the family"), ("the lion's share", "the biggest part"),
+ ("the silver lining", "the good side"), ("the writing on the wall", "a clear sign of what will happen"),
+ ("white lie", "small harmless lie"), ("a red flag", "a warning sign"), ("red flag", "warning sign"),
+ ("on the edge of my seat", "very excited and waiting"),
+ ("take part in", "join"), ("take place", "happen"),
+ ("come across", "discover"), ("run into", "meet"), ("bump into", "meet"), ("give the cold shoulder", "ignore someone on purpose"), ("red-handed", "while doing something wrong"),
+ ("lose his temper", "become very angry"), ("lose her temper", "become very angry"), ("lose their temper", "become very angry"), ("come up with", "invent"), ("look up to", "respect"),
+ ("put up with", "tolerate"), ("get along with", "have a good relationship with"), ("make fun of", "laugh at"),
+ ("fall for", "fall in love with"), ("break up with", "end the relationship with"),
+ ("let down", "disappoint"), ("fed up with", "tired of"),
+ ("show up", "arrive"), ("carry on", "continue"),
+ ("call off", "cancel"), ("put off", "postpone"),
+ ("sign up for", "register for"),
+]
+IDIOMS += IDIOMS_MORE
+VERB_FORMS.update({
+ "add": ("adds", "added", "adding"), "try": ("tries", "tried", "trying"), "come": ("comes", "came", "coming"),
+ "know": ("knows", "knew", "knowing"), "play": ("plays", "played", "playing"), "put": ("puts", "put", "putting"),
+ "read": ("reads", "read", "reading"), "sleep": ("sleeps", "slept", "sleeping"), "steal": ("steals", "stole", "stealing"),
+ "throw": ("throws", "threw", "throwing"), "tie": ("ties", "tied", "tying"), "jump": ("jumps", "jumped", "jumping"),
+ "sell": ("sells", "sold", "selling"), "pay": ("pays", "paid", "paying"), "bring": ("brings", "brought", "bringing"),
+ "tighten": ("tightens", "tightened", "tightening"), "crack": ("cracks", "cracked", "cracking"), "bend": ("bends", "bent", "bending"),
+ "bark": ("barks", "barked", "barking"), "rock": ("rocks", "rocked", "rocking"), "wrap": ("wraps", "wrapped", "wrapping"),
+ "sit": ("sits", "sat", "sitting"), "shoot": ("shoots", "shot", "shooting"), "lose": ("loses", "lost", "losing"),
+ "fall": ("falls", "fell", "falling"), "pick": ("picks", "picked", "picking"), "bump": ("bumps", "bumped", "bumping"),
+ "fed": ("fed", "fed", "fed"), "show": ("shows", "showed", "showing"), "end": ("ends", "ended", "ending"),
+ "wind": ("winds", "wound", "winding"), "carry": ("carries", "carried", "carrying"), "sign": ("signs", "signed", "signing"),
+ "log": ("logs", "logged", "logging"), "back": ("backs", "backed", "backing"), "set": ("sets", "set", "setting"),
+ "kill": ("kills", "killed", "killing"), "catch": ("catches", "caught", "catching"), "cost": ("costs", "cost", "costing"),
+ "hold": ("holds", "held", "holding"), "bite": ("bites", "bit", "biting"), "run": ("runs", "ran", "running"),
+})
+
+def _regular(v):
+    s3 = v + "es" if v.endswith(("s", "sh", "ch", "x", "o")) else (v[:-1] + "ies" if v[-1] == "y" and v[-2] not in "aeiou" else v + "s")
+    past = v + "d" if v.endswith("e") else (v[:-1] + "ied" if v[-1] == "y" and v[-2] not in "aeiou" else v + "ed")
+    ing = v[:-1] + "ing" if v.endswith("e") and not v.endswith("ee") else v + "ing"
+    return (s3, past, ing)
+for _v in ("laugh tolerate join respect invent disappoint cancel postpone support arrive prepare finish register enter defend "
+           "fail reach chat accept organize control calm hope happen ignore discover treat use drop face").split():
+    VERB_FORMS.setdefault(_v, _regular(_v))
+VERB_FORMS.update({"drop": ("drops", "dropped", "dropping"), "chat": ("chats", "chatted", "chatting"),
+                   "meet": ("meets", "met", "meeting"), "think": ("thinks", "thought", "thinking"),
+                   "drink": ("drinks", "drank", "drinking"), "discover": _regular("discover")})
+AMBIG = {"hit", "cut", "put", "set", "let", "read", "cost", "shot", "beat"}     # same word for base and past
+
+# "cool" as slang for "great" -- but not the weather or a cool drink
+_COOL_NOT = r"(?!\s+(?:today|outside|in here|in the|air|breeze|water|down|off|weather|night|evening|morning|room|drink|summer|autumn|fall|wind|temperature|and dry|and fresh|place to sit))"
+def cool_to_great(t):
+    t = re.sub(r"\b(the) coolest\b", r"\1 best", t, flags=re.I)
+    t = re.sub(r"\b((?:that|this|it|he|she|they|you|we|which|what)(?:'s|'re|'ve| is| are| was| were| looks?| sounds?| feels?| seems?)"
+               r"(?: (?:so|very|really|pretty|super|too|quite|totally|absolutely|incredibly|how))?) cool\b" + _COOL_NOT,
+               r"\1 great", t, flags=re.I)
+    t = re.sub(r"\b(so|very|really|pretty|super|how|too|totally|absolutely|incredibly) cool\b" + _COOL_NOT, r"\1 great", t, flags=re.I)
+    t = re.sub(r"\b(a|an|the|my|this|that|some|your|our|his|her|their|really|very|so) cool "
+               r"(guy|girl|dude|person|man|woman|kid|friend|idea|thing|video|game|app|car|phone|song|movie|trick|feature|job|story|party|name|look|design|toy|gadget|device|tool|channel|team|teacher|stuff|trick|tip|way|project|place)\b",
+               r"\1 great \2", t, flags=re.I)
+    t = re.sub(r"(^|[.!?]\s+)cool(?=\s*[.!?,]|\s*$)", lambda m: m.group(1) + "Great", t, flags=re.I)
+    t = re.sub(r"(?<=[,;]\s)cool(?=\s*[.!?]|\s*$)", "great", t, flags=re.I)
+    return t
+
 def _idiom_regex():
     pats = []
     for en, plain in IDIOMS:
@@ -445,6 +575,7 @@ def _idiom_regex():
 IDIOM_RE = _idiom_regex()
 
 def plain_idioms(t):
+    t = cool_to_great(t)
     for rx, en, plain in IDIOM_RE:
         def one(m):
             p = plain
@@ -455,7 +586,14 @@ def plain_idioms(t):
                 pv, prest = (plain.split(" ", 1) + [""])[:2]
                 if pv in VERB_FORMS:
                     ps3, ppast, ping = VERB_FORMS[pv]
-                    pv = {s3: ps3, past: ppast, ing: ping}.get(used, pv)
+                    if used == first and first in AMBIG:
+                        before = re.findall(r"[a-z']+", m.string[:m.start()].lower())[-2:]
+                        base_form = (not before or before[-1] in ("to", "will", "would", "can", "could", "should", "must", "may", "might",
+                                     "let's", "please", "do", "don't", "not", "never", "and", "then", "just", "you", "gonna")
+                                     or m.string[:m.start()].rstrip()[-1:] in ".!?")
+                        pv = pv if base_form else ppast
+                    else:
+                        pv = {s3: ps3, past: ppast, ing: ping}.get(used, pv)
                     p = (pv + " " + prest).strip()
             if m.group(0)[:1].isupper():
                 p = p[:1].upper() + p[1:]
@@ -1071,7 +1209,11 @@ def yt_process(jid):
     lines = snips if merged else merge_lines(snips)
     if not lines:
         raise RuntimeError("Subtitrlar boʻsh.")
-    j.update(total=len(lines), lang=lang, message="Tarjima va ovoz…")
+    if j.get("stream"):                        # the phone is still translating the rest: lines keep arriving
+        lines = j["src_lines"]
+        j.update(lang=lang, message="Tarjima va ovoz…")
+    else:
+        j.update(total=len(lines), lang=lang, message="Tarjima va ovoz…")
     voice = VOICE_WOMAN if j["voice"] == "woman" else VOICE_MAN
     from concurrent.futures import ThreadPoolExecutor
 
@@ -1082,7 +1224,18 @@ def yt_process(jid):
         return bool(u.strip(" .")) and tts(speak_names(u, l.get("src", l["text"])), voice, clip, "+50%")
 
     with ThreadPoolExecutor(max_workers=4) as pool:                # 4 clips at the same time
-        for i in range(0, len(lines), 8):
+        i, idle = 0, time.time()
+        while True:
+            if i >= len(lines):
+                if not j.get("stream") or j.get("final"):
+                    break
+                if time.time() - idle > 150:           # the phone stopped sending: finish with what we have
+                    j["total"] = len(lines)
+                    break
+                time.sleep(0.3)
+                if time.time() - j.get("seen", time.time()) <= 180:
+                    continue
+            idle = time.time()
             if time.time() - j.get("seen", time.time()) > 180:
                 # nobody has asked about this video for 3 minutes: stop and free the server.
                 # If the phone comes back it gets "not found" and starts the job again.
@@ -1091,6 +1244,8 @@ def yt_process(jid):
                 shutil.rmtree(j["dir"], ignore_errors=True)
                 return
             part = lines[i:i + 8]
+            base = i
+            i += len(part)
             src = [l["text"] for l in part]
             uz = src if lang == "uz" else translate_all(protect_names([passive_to_active(plain_idioms(x)) for x in src])
                                                         if lang == "en" else src,
@@ -1103,12 +1258,12 @@ def yt_process(jid):
                 if j.get("style") != "formal":
                     u = informal_uz(u)
                 texts.append(u)
-            done = list(pool.map(lambda a: make_clip(*a), [(i + k, l, u) for k, (l, u) in enumerate(zip(part, texts))]))
+            done = list(pool.map(lambda a: make_clip(*a), [(base + k, l, u) for k, (l, u) in enumerate(zip(part, texts))]))
             for k, (l, u, ok) in enumerate(zip(part, texts, done)):
-                j["lines"].append({"n": i + k, "start": round(l["start"], 2), "end": round(l["end"], 2),
+                j["lines"].append({"n": base + k, "start": round(l["start"], 2), "end": round(l["end"], 2),
                                    "src": l.get("src", l["text"]), "uz": u, "audio": ok})
             j["updated"] = time.time()
-            j["progress"] = int(len(j["lines"]) / len(lines) * 100)
+            j["progress"] = min(99, int(len(j["lines"]) / max(j.get("total") or len(lines), 1) * 100))
     j.update(state="done", progress=100, message="Tayyor!")
 
 def yt_worker():
@@ -1252,7 +1407,7 @@ def yt_merge(captions: str = Form(...)):
 
 @app.post("/api/yt")
 def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = Form(""),
-             style: str = Form("informal")):
+             style: str = Form("informal"), stream: str = Form(""), total: int = Form(0)):
     vid = yt_id(url)
     if not vid:
         raise HTTPException(400, "Bu YouTube havolasi emas.")
@@ -1268,9 +1423,40 @@ def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = For
     yt_jobs[jid] = {"dir": jdir, "vid": vid, "voice": voice, "state": "queued", "progress": 0,
                     "message": "Navbatda…", "error": None, "lines": [], "total": None,
                     "lang": None, "updated": time.time(), "captions": caps, "style": style}
+    if stream == "1" and caps and caps[2]:
+        # the phone sends the first sentences now and the rest while the video is already playing
+        yt_jobs[jid].update(stream=True, final=False, src_lines=list(caps[0]), total=max(total, len(caps[0])),
+                            got=len(json.loads(captions).get("snippets", [])))
     yt_cache[(vid, voice, style)] = jid
     yt_queue.put(jid)
     return {"job_id": jid, "video_id": vid}
+
+@app.post("/api/yt/{jid}/append")
+def yt_append(jid: str, captions: str = Form(...), offset: int = Form(0), final: str = Form("")):
+    """Phone: more translated sentences for a video that has already started."""
+    j = yt_jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "Topilmadi (muddati oʻtgan boʻlishi mumkin).")
+    j["seen"] = time.time()
+    if not j.get("stream"):
+        return {"have": j.get("got", 0), "final": True}
+    try:
+        raw = json.loads(captions).get("snippets", [])
+    except Exception:
+        raise HTTPException(400, "Subtitrlar notoʻgʻri.")
+    got = j["got"]
+    if offset <= got:                                    # repeated or overlapping send: keep only the new part
+        new = raw[got - offset:]
+        if new:
+            try:
+                snips = parse_phone_captions(json.dumps({"lang": "uz", "merged": True, "snippets": new}))[0]
+            except HTTPException:
+                snips = []                               # all empty lines: nothing to add
+            j["src_lines"].extend(snips)
+            j["got"] = got + len(new)
+        if final == "1" and j["got"] >= offset + len(raw):
+            j["final"] = True
+    return {"have": j["got"], "final": bool(j.get("final"))}
 
 def _yt(jid):
     j = yt_jobs.get(jid)
