@@ -309,6 +309,7 @@ async function startYt(url) {
       // join pieces into sentences on the server, translate them on the phone
       $("#ytGo").textContent = "Tarjima qilinmoqda…";
       try {
+        $("#ytGo").textContent = "Gaplar tayyorlanmoqda… (" + payload.snippets.length + " ta qism)";
         const mf = new FormData(); mf.append("captions", JSON.stringify(payload));
         const m = await (await fetch("api/yt/merge", { method: "POST", body: mf })).json();
         const FIRST = 25;                                    // start after these; translate the rest while watching
