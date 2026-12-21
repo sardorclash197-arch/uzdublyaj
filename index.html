@@ -53,7 +53,26 @@
   <div class="tabs">
     <button id="tabYt" class="on">🔗 YouTube havola</button>
     <button id="tabFile">📁 Mening videom</button>
+    <button id="tabLive">🎧 Jonli</button>
   </div>
+
+  <!-- ============ live: listens to any app and speaks Uzbek ============ -->
+  <section id="livePane" hidden>
+    <div class="card">
+      <label class="t">Jonli tarjima</label>
+      <p class="muted">YouTube, Instagram, TikTok, Telegram — telefonda nima oʻynasa, ilova uni eshitib, oʻzbekcha ovoz bilan aytib beradi.
+        Ovoz videodan 3–8 soniya orqada keladi.</p>
+      <label class="t" style="margin-top:12px">Uslub</label>
+      <div class="voices">
+        <label><input type="radio" name="livestyle" value="informal" checked>Oddiy (soʻzlashuv)</label>
+        <label><input type="radio" name="livestyle" value="formal">Rasmiy</label>
+      </div>
+      <button id="liveGo" style="margin-top:14px">▶ Jonli tarjimani boshlash</button>
+      <p id="liveMsg" class="muted" style="margin-top:10px"></p>
+      <p class="muted" style="margin-top:10px">1) «Ruxsat berish» ni bosing. 2) Android «Yozib olish yoki translyatsiya» deb soʻraydi → «Boshlash».
+        3) Videoni boshqa ilovada oching. Toʻxtatish — bildirishnomadagi «To‘xtatish» tugmasi.</p>
+    </div>
+  </section>
 
   <!-- ============ YouTube live dub ============ -->
   <section id="ytPane">
@@ -121,9 +140,36 @@ const params = new URLSearchParams(location.search);
 function tab(which) {
   $("#tabYt").classList.toggle("on", which === "yt");
   $("#tabFile").classList.toggle("on", which === "file");
+  $("#tabLive").classList.toggle("on", which === "live");
   $("#ytPane").hidden = which !== "yt";
   $("#filePane").hidden = which !== "file";
+  $("#livePane").hidden = which !== "live";
 }
+$("#tabLive").onclick = () => tab("live");
+
+/* ---------- live translation (needs app version 3+) ---------- */
+const APK_URL = "https://github.com/sardorclash197-arch/uzdublyaj/releases/latest/download/UzDublyaj.apk";
+function liveSupported() { return !!(window.UzNative && window.UzNative.liveStart); }
+window.__uzLive = (on, mode) => {
+  const b = $("#liveGo");
+  b.dataset.on = on ? "1" : "";
+  b.textContent = on ? "⏹ Jonli tarjimani toʻxtatish" : "▶ Jonli tarjimani boshlash";
+  $("#liveMsg").textContent = on
+    ? (mode === "capture" ? "✅ Ishlayapti: telefon ovozi tinglanmoqda. Endi videoni boshqa ilovada oching."
+                          : "✅ Ishlayapti: mikrofon tinglanmoqda (telefon ovoziga ruxsat berilmadi).")
+    : "";
+};
+$("#liveGo").onclick = () => {
+  if (!liveSupported()) {
+    $("#liveMsg").innerHTML = 'Bu imkoniyat uchun ilovaning yangi versiyasi kerak. <a href="' + APK_URL + '">Yangi APK ni yuklab olish</a>';
+    return;
+  }
+  if ($("#liveGo").dataset.on) { window.UzNative.liveStop(); return; }
+  const st = document.querySelector('input[name="livestyle"]:checked').value;
+  $("#liveMsg").textContent = "Ruxsat soʻralmoqda…";
+  window.UzNative.liveStart(st);
+};
+if (liveSupported()) { try { window.__uzLive(!!window.UzNative.liveState(), window.UzNative.liveState()); } catch (e) {} }
 $("#tabYt").onclick = () => tab("yt");
 $("#tabFile").onclick = () => tab("file");
 
