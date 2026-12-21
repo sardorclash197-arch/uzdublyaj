@@ -25,6 +25,8 @@ os.makedirs(WORK, exist_ok=True)
 LIGHT = os.environ.get("LIGHT") == "1"
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "")
 UPLOAD_ON = (not LIGHT) or bool(GROQ_KEY)
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()      # free key from aistudio.google.com: natural, human translation
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
 
 VOICE_MAN = "uz-UZ-SardorNeural"
 VOICE_WOMAN = "uz-UZ-MadinaNeural"
@@ -302,6 +304,76 @@ def sound_of(word):
         return "-".join(LETTER_SOUNDS[c] for c in word)
     return respell_en(word)
 
+
+# ---------------------------------------------------------------- human-like translation (Gemini)
+# Word-by-word machine translation sounds like a textbook. When a Gemini key is set, each group of
+# lines is translated by an AI that sees the lines before it, translates meaning (idioms, slang,
+# jokes, tone) and writes the way Uzbek people really talk. If it fails, the normal translation is used.
+AI_STATS = {"ok": 0, "fail": 0, "last_error": ""}
+_AI_LOCK = threading.Lock()
+_AI_LAST = [0.0]
+
+def ai_translate(lines, context, style="informal", src_lang="en"):
+    """lines: source sentences; context: a few earlier source sentences. Returns Uzbek lines or None."""
+    if not GEMINI_KEY or not lines:
+        return None
+    import urllib.request, urllib.error
+    tone = ("everyday spoken Uzbek, like friends or a popular Uzbek YouTuber talk: natural, warm, lively; "
+            "use 'siz' to address viewers unless the speakers clearly talk to a friend") if style != "formal" else \
+           ("polite, correct literary Uzbek, like a TV documentary narrator, but still natural and easy to listen to")
+    prompt = (
+        "You are a professional Uzbek dubbing translator. Translate the numbered lines of a video transcript "
+        f"(source language: {src_lang}) into Uzbek in Latin script (use oʻ, gʻ, ʼ).\n"
+        f"Style: {tone}.\n"
+        "Rules:\n"
+        "- Translate the MEANING, never word by word. Idioms, slang, jokes and set phrases get the Uzbek expression a native "
+        "speaker would really say (e.g. 'break a leg' -> 'omad!', 'piece of cake' -> 'juda oson', 'that's cool' -> 'zoʻr-ku').\n"
+        "- Make it sound like real speech in a real dialogue: natural word order, natural particles (-da, -ku, -chi, axir, mana), "
+        "contractions people actually use. No bookish words (no 'tomonidan', 'amalga oshirmoq', 'mazkur', 'ushbu', 'vafot etdi' "
+        "unless the style is formal).\n"
+        "- Keep names of people, brands, shops, games, channels as names: write them as they sound in Uzbek Latin "
+        "(McDonald's -> Makdonalds, Game Store -> Geym Stor, Michael -> Maykl). Never translate a name.\n"
+        "- Write numbers and dates the Uzbek way (29-sentyabr, 1990-yillarda).\n"
+        "- Each line will be spoken in the same time as the original line: keep it about the same length, never much longer.\n"
+        "- One output line per input line, same order, same count. Do not merge, split, skip or explain.\n"
+        "- Lines may be cut in the middle of a sentence; translate them so they still join naturally.\n"
+        "Return ONLY a JSON array of strings.\n\n"
+        + ("Earlier lines (for context only, do not translate):\n" + "\n".join(context) + "\n\n" if context else "")
+        + "Lines to translate:\n" + "\n".join(f"{k + 1}. {t}" for k, t in enumerate(lines)))
+    body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
+                       "generationConfig": {"temperature": 0.5, "responseMimeType": "application/json"}}).encode()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
+    for attempt in range(3):
+        with _AI_LOCK:                               # the free tier allows only a few requests per minute
+            wait = _AI_LAST[0] + 4.2 - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            _AI_LAST[0] = time.time()
+        try:
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=40) as r:
+                data = json.loads(r.read().decode())
+            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            text = re.sub(r"^```(?:json)?|```$", "", text).strip()
+            out = json.loads(text)
+            if isinstance(out, dict):
+                out = next((v for v in out.values() if isinstance(v, list)), [])
+            out = [re.sub(r"^\s*\d+[.)]\s*", "", str(x)).strip() for x in out]
+            if len(out) == len(lines) and sum(1 for x in out if x) >= len(lines) * 0.8:
+                AI_STATS["ok"] += 1
+                return out
+            AI_STATS["last_error"] = f"wrong line count {len(out)}/{len(lines)}"
+        except urllib.error.HTTPError as e:
+            AI_STATS["last_error"] = f"HTTP {e.code}"
+            if e.code in (400, 401, 403, 404):          # bad key or model name: do not keep trying
+                break
+            time.sleep(6 * (attempt + 1))               # 429 / 5xx: wait and try again
+        except Exception as e:
+            AI_STATS["last_error"] = str(e)[:120]
+            time.sleep(2)
+    AI_STATS["fail"] += 1
+    return None
+
 # ---------------------------------------------------------------- idioms and set phrases
 # Google translates English idioms word by word ("break a leg" -> "oyogʻingni sindir",
 # "it's a piece of cake" -> "bu bir boʻlak tort"). Before translation each idiom is replaced by
@@ -318,7 +390,7 @@ IDIOMS = [
  ("chill out", "calm down"), ("cheer up", "do not be sad"), 
  ("no way", "this cannot be true"), ("you bet", "of course"), ("sure thing", "of course"),
  ("for real", "really"), ("i'm down", "I agree"), ("count me in", "I will join"), ("count me out", "I will not join"),
- ("i'm all ears", "I am listening carefully"), ("guess what", "listen to this"), ("as a matter of fact", "in fact"),
+ ("i'm all ears", "I am listening carefully"), ("all ears", "listening carefully"), ("guess what", "listen to this"), ("as a matter of fact", "in fact"),
  ("to be honest", "honestly"), ("at the end of the day", "in the end"),
  ("so far so good", "everything is good until now"), ("better late than never", "it is better to be late than never to do it"),
  ("easier said than done", "it is easy to say but hard to do"), ("it's up to you", "you decide"),
@@ -530,6 +602,192 @@ VERB_FORMS.update({
  "hold": ("holds", "held", "holding"), "bite": ("bites", "bit", "biting"), "run": ("runs", "ran", "running"),
 })
 
+
+IDIOMS_3 = [
+ # feelings and people
+ ("over the hill", "too old"), ("a chip on your shoulder", "an old anger"), ("cold feet", "nervousness before something big"),
+ ("butterflies in my stomach", "nervous excitement"), ("butterflies in your stomach", "nervous excitement"),
+ ("on pins and needles", "very nervous"), ("down to earth", "simple and practical"), ("full of himself", "too proud of himself"),
+ ("full of herself", "too proud of herself"), ("a good egg", "a good person"), ("a tough cookie", "a strong person"),
+ ("a smart cookie", "a clever person"), ("a social butterfly", "a very sociable person"), ("a wet blanket", "a person who spoils the fun"),
+ ("party pooper", "person who spoils the fun"), ("a know-it-all", "a person who thinks he knows everything"),
+ ("a busy bee", "a hard-working person"), ("a cold fish", "an unfriendly person"), ("a dark horse", "a person with surprising talent"),
+ ("a lone wolf", "a person who likes to be alone"), ("a big shot", "an important person"), ("a big cheese", "an important person"),
+ ("the new kid on the block", "the newcomer"), ("a backseat driver", "a person who gives unwanted advice"),
+ ("a copycat", "a person who copies others"), ("a scaredy-cat", "a cowardly person"), ("a bookworm", "a person who loves reading"),
+ ("a man of his word", "a man who keeps his promises"), ("a woman of her word", "a woman who keeps her promises"),
+ ("heart of gold", "very kind heart"), ("a heart of stone", "no compassion"), ("bad blood", "old hatred"),
+ ("my better half", "my wife or husband"), ("on the rocks", "in serious trouble"), ("head over heels", "deeply in love"),
+ ("love at first sight", "love from the first moment"), ("pop the question", "propose marriage"),
+ ("puppy love", "young love"), ("a match made in heaven", "a perfect couple"),
+ ("at each other's throats", "fighting angrily"), ("bury the hatchet", "make peace"), ("clear the air", "solve a misunderstanding"),
+ ("get on my nerves", "annoy me"), ("gets on my nerves", "annoys me"), ("get on your nerves", "annoy you"),
+ ("drive someone up the wall", "annoy someone very much"), ("drives me up the wall", "annoys me very much"),
+ ("pet peeve", "thing that always annoys me"), ("see red", "become very angry"), ("blow off steam", "release anger"),
+ ("let off steam", "release stress"), ("fly off the handle", "become very angry suddenly"), ("lose it", "lose control"),
+ ("bent out of shape", "very upset"), ("a sore loser", "a person who gets angry after losing"),
+ ("keep a straight face", "not laugh"), ("crack up", "laugh a lot"), ("cracked up", "laughed a lot"), ("in stitches", "laughing a lot"),
+ ("laugh my head off", "laugh very much"), ("cry my eyes out", "cry very much"), ("a lump in my throat", "strong emotion"),
+ ("on top of the world", "very happy"), ("walking on air", "very happy"), ("tickled pink", "very pleased"),
+ ("happy as a clam", "very happy"), ("grin from ear to ear", "smile widely"), ("down in the mouth", "sad"),
+ ("heavy heart", "sadness"), ("at a loss for words", "unable to speak from surprise"), 
+ ("scared to death", "very scared"), ("scared stiff", "very scared"), ("jump out of my skin", "become very frightened"),
+ ("make my blood boil", "make me very angry"), ("makes my blood boil", "makes me very angry"),
+ ("bite my tongue", "stay silent"), ("bite your tongue", "stay silent"), ("bite his tongue", "stay silent"),
+ # health and body
+ ("as right as rain", "completely healthy"), ("back on my feet", "healthy again"), ("back on his feet", "healthy again"),
+ ("a clean bill of health", "a report that you are healthy"), ("black and blue", "full of bruises"),
+ ("dead tired", "very tired"), ("dog tired", "very tired"), 
+ ("out of breath", "breathing hard"), ("catch my breath", "rest a little"),
+ ("catch your breath", "rest a little"), ("a frog in my throat", "a hoarse voice"), ("sick as a dog", "very ill"),
+ ("on the mend", "getting better"), ("splitting headache", "very bad headache"),
+ # time
+ ("around the clock", "all day and night"), ("round the clock", "all day and night"), ("at the eleventh hour", "at the last moment"),
+ ("in the blink of an eye", "very quickly"), ("call it quits", "stop"), ("from dawn till dusk", "all day"),
+ ("high time", "really the right time"), ("in broad daylight", "openly in the day"), ("in the meantime", "meanwhile"),
+ ("on the dot", "exactly on time"),
+ ("in the long term", "in the future"), ("in the short term", "for now"),
+ ("once upon a time", "long ago"), ("for the time being", "for now"), ("time is money", "time is valuable"),
+ ("a race against time", "a hurry to finish"), ("the big day", "the important day"), ("day in, day out", "every day"),
+ ("every now and then", "sometimes"), ("every now and again", "sometimes"), ("every so often", "sometimes"),
+ ("now and then", "sometimes"), ("from time to time", "sometimes"), ("in the old days", "in the past"),
+ ("back in the day", "in the past"), ("ahead of time", "early"), ("behind schedule", "late"), ("ahead of schedule", "early"),
+ ("at the crack of dawn", "very early in the morning"),
+ ("the crack of dawn", "very early morning"), ("the small hours", "the late night"), ("burning daylight", "wasting time"),
+ # money and work
+ ("break the bank", "cost too much"), ("a penny for your thoughts", "what are you thinking"), ("money talks", "money gives power"),
+ ("living paycheck to paycheck", "spending all salary every month"), ("from rags to riches", "from poor to rich"),
+ ("rags to riches", "poor to rich"), ("rolling in money", "very rich"), ("rolling in it", "very rich"), 
+ ("strapped for cash", "short of money"), ("short on cash", "short of money"), ("on a shoestring budget", "with very little money"), ("on a shoestring", "with very little money"),
+ ("on a budget", "with limited money"), ("a pretty penny", "a lot of money"), ("for peanuts", "for very little money"),
+ ("ballpark figure", "rough number"), ("a ballpark figure", "a rough number"),
+ ("in the ballpark", "approximately right"), ("back to the drawing board", "start planning again"),
+ ("think outside the box", "think creatively"), ("thinking outside the box", "thinking creatively"),
+ ("get the ball rolling", "start"), ("got the ball rolling", "started"), ("touch base", "contact briefly"),
+ ("touch base with", "contact"), ("keep me in the loop", "keep me informed"), ("in the loop", "informed"), ("out of the loop", "not informed"),
+ ("on the back burner", "postponed"), ("the ball is rolling", "it has started"), ("learn the ropes", "learn the basics"),
+ ("show someone the ropes", "teach someone the basics"), ("hands-on", "practical"), ("a team player", "a person who works well in a team"),
+ ("pull your weight", "do your fair share"), ("pull his weight", "do his fair share"), ("slack off", "work lazily"),
+ ("work your fingers to the bone", "work very hard"), ("work like a dog", "work very hard"), ("climb the ladder", "get promoted"),
+ ("get the sack", "be fired"), ("got the sack", "was fired"), ("get fired", "lose the job"), ("got fired", "lost the job"),
+ ("dead end job", "job with no future"), ("dead-end job", "job with no future"), ("nine to five", "regular office hours"),
+ ("9 to 5", "regular office hours"), ("the daily grind", "the boring daily work"), ("burn out", "become exhausted"),
+ ("burned out", "exhausted"), ("burnt out", "exhausted"), ("my two cents", "my opinion"), ("two cents", "opinion"),
+ ("by the book", "following the rules exactly"), ("cut a deal", "make an agreement"), ("seal the deal", "complete the agreement"),
+ ("sealed the deal", "completed the agreement"), ("close the deal", "complete the agreement"), ("win-win", "good for both sides"),
+ ("a win-win", "good for both sides"), ("free of charge", "free"), ("for free", "free"),
+ ("bang for your buck", "value for money"), ("bang for the buck", "value for money"),
+ # problems and situations
+ ("a can of worms", "a complicated problem"), ("open a can of worms", "create a complicated problem"),
+ ("between a rock and a hard place", "in a very difficult choice"), ("caught between a rock and a hard place", "in a very difficult choice"),
+ ("up the creek", "in trouble"), ("in deep water", "in serious trouble"), ("in a jam", "in trouble"), ("in a fix", "in trouble"),
+ ("in a tight spot", "in a difficult situation"), ("in a bind", "in a difficult situation"), ("a vicious circle", "a repeating bad situation"),
+ ("a catch-22", "an impossible situation"), ("catch-22", "impossible situation"), ("a double-edged sword", "something good and bad at once"),
+ ("a necessary evil", "something bad but needed"), ("the last resort", "the final option"), ("as a last resort", "as the final option"),
+ ("a recipe for disaster", "a sure way to failure"), ("the straw that broke the camel's back", "the final problem that caused failure"),
+ ("go downhill", "become worse"), ("went downhill", "became worse"), ("going downhill", "becoming worse"),
+ ("go south", "go wrong"), ("went south", "went wrong"), ("go sideways", "go wrong"), ("went sideways", "went wrong"),
+ ("go belly up", "go bankrupt"), ("went belly up", "went bankrupt"), ("fall apart", "collapse"), ("fell apart", "collapsed"),
+ ("fall through", "fail to happen"), ("fell through", "failed to happen"), 
+ ("hit a wall", "become stuck"), ("hit a dead end", "become stuck"), ("back against the wall", "in a desperate situation"),
+ ("the calm before the storm", "the quiet time before trouble"), ("all hell broke loose", "there was total chaos"),
+ ("a storm in a teacup", "a big fuss about nothing"), ("make a mountain out of a molehill", "make a small problem seem big"),
+ ("making a mountain out of a molehill", "making a small problem seem big"), ("blow it out of proportion", "exaggerate it"),
+ ("blow things out of proportion", "exaggerate things"), ("no big whoop", "not important"), ("not rocket science", "not difficult"),
+ ("it's not rocket science", "it is not difficult"), 
+ ("child's play", "very easy"), ("a walk in the park", "very easy"), ("walk in the park", "very easy"), ("plain sailing", "easy"),
+ ("smooth sailing", "easy"), ("like taking candy from a baby", "very easy"),
+ ("an uphill battle", "a very hard struggle"), ("uphill battle", "hard struggle"), ("a tall order", "a difficult task"),
+ ("no picnic", "not easy"), 
+ # success, failure, effort
+ ("hit the ground running", "start very quickly and well"), ("off to a flying start", "started very well"),
+ ("get off on the wrong foot", "start badly"), ("got off on the wrong foot", "started badly"), ("get off on the right foot", "start well"),
+ ("pass with flying colors", "pass very successfully"), ("passed with flying colors", "passed very successfully"),
+ ("with flying colors", "very successfully"), ("make the grade", "be good enough"), ("cut the mustard", "be good enough"),
+ ("up to scratch", "good enough"), ("up to par", "good enough"), ("below par", "below the normal level"),
+ ("not up to scratch", "not good enough"), ("hit the mark", "be exactly right"), ("miss the mark", "fail"), ("missed the mark", "failed"),
+ ("crash and burn", "fail completely"),
+ ("crashed and burned", "failed completely"), ("fall flat", "fail"), ("fell flat", "failed"), ("fall short", "not be enough"),
+ ("fell short", "was not enough"), ("come up short", "not succeed"), ("came up short", "did not succeed"),
+ ("give it your all", "try your hardest"), ("gave it my all", "tried my hardest"), ("give it 100 percent", "try your hardest"),
+ ("go the distance", "continue to the end"), ("stick it out", "continue to the end"), 
+ ("keep at it", "continue trying"), ("keep going", "continue"), ("push through", "continue despite difficulty"),
+ ("bounce back", "recover"), ("bounced back", "recovered"), ("turn the tables", "reverse the situation"),
+ ("turned the tables", "reversed the situation"), ("turn the corner", "start to improve"), ("turned the corner", "started to improve"),
+ ("make a comeback", "return successfully"), ("made a comeback", "returned successfully"), ("against all odds", "despite great difficulty"),
+ ("beat the odds", "succeed despite difficulty"), ("beat the system", "find a clever way around the rules"),
+ ("the sky's the limit", "there is no limit"), ("the sky is the limit", "there is no limit"), ("reach for the stars", "aim very high"),
+ ("go places", "become successful"), ("going places", "becoming successful"), ("on the right track", "doing it correctly"),
+ ("on the wrong track", "doing it wrongly"), ("make headway", "make progress"), ("made headway", "made progress"),
+ ("by leaps and bounds", "very quickly"), ("leaps and bounds", "very quickly"), ("step by step", "gradually"),
+ ("little by little", "gradually"), ("bit by bit", "gradually"), ("slowly but surely", "slowly and steadily"),
+ # talk and opinions
+ ("speak your mind", "say what you think"), ("spoke his mind", "said what he thought"), ("get to the point", "say the main thing"),
+ ("beside the point", "not important"), ("to the point", "directly relevant"), ("in other words", "that is"),
+ ("talk someone into", "persuade someone to do"), ("talked me into", "persuaded me to do"), ("talk someone out of", "persuade someone not to"),
+ ("talk behind someone's back", "speak badly about someone secretly"), ("behind my back", "secretly"), ("behind his back", "secretly"),
+ ("behind her back", "secretly"), ("behind your back", "secretly"), ("word of mouth", "people telling others"),
+ ("a little bird told me", "someone secretly told me"), ("the grapevine", "rumors"), ("heard it through the grapevine", "heard it as a rumor"),
+ ("hear it through the grapevine", "hear it as a rumor"), ("rumor has it", "people say"), ("word on the street", "people say"),
+ ("take my word for it", "believe me"), ("take my word", "believe me"), ("you have my word", "I promise"),
+ ("cross my heart", "I promise"), ("mum's the word", "keep it secret"), ("keep it under wraps", "keep it secret"),
+ ("under wraps", "secret"), ("zip it", "be quiet"), ("button it", "be quiet"), ("hold your tongue", "be quiet"),
+ ("get the message", "understand"), ("got the message", "understood"), ("get the picture", "understand"),
+ ("get the gist", "understand the main idea"), ("got the gist", "understood the main idea"), ("the gist", "the main idea"),
+ ("it rings a bell", "it seems familiar"), ("ring a bell", "seem familiar"), ("rings a bell", "seems familiar"),
+ ("on the tip of my tongue", "almost remembered"), ("slip my mind", "be forgotten"), ("slipped my mind", "was forgotten"),
+ ("it slipped my mind", "I forgot it"), ("lose my train of thought", "forget what I was saying"),
+ ("lost my train of thought", "forgot what I was saying"), ("off the top of my head", "without checking"),
+ ("rack my brain", "think very hard"), ("racking my brain", "thinking very hard"), ("use your head", "think"),
+ ("put two and two together", "understand from the facts"), ("figure it out", "understand it"),
+ ("make heads or tails of", "understand"), ("can't make heads or tails of", "cannot understand"),
+ ("it's all Greek to me", "I do not understand it at all"), ("all Greek to me", "completely incomprehensible to me"),
+ ("over my head", "too difficult for me to understand"), ("went over my head", "was too difficult for me to understand"),
+ ("the long and short of it", "the main point"), ("to put it simply", "simply"),
+ ("for what it's worth", "if it helps"), ("if you ask me", "in my opinion"), ("as far as I'm concerned", "in my opinion"),
+ ("as far as I know", "to my knowledge"), ("in my book", "in my opinion"), ("to tell you the truth", "honestly"),
+ ("truth be told", "honestly"), ("let's face it", "we must accept that"), ("face it", "accept it"),
+ ("make no mistake", "be sure"), ("no doubt about it", "certainly"), ("without a doubt", "certainly"),
+ ("beyond a shadow of a doubt", "certainly"), 
+ # misc everyday
+ ("dead serious", "completely serious"), ("dead wrong", "completely wrong"), ("dead right", "completely right"),
+ ("brand new", "completely new"), ("spick and span", "very clean"), ("a breath of fresh air", "something new and pleasant"),
+ ("the talk of the town", "what everyone is talking about"), ("the icing on the cake", "an extra good thing"),
+ ("icing on the cake", "an extra good thing"), ("the cherry on top", "an extra good thing"), ("cherry on top", "extra good thing"),
+ ("the cream of the crop", "the best"), ("top notch", "excellent"), ("top-notch", "excellent"), 
+ ("world-class", "excellent"), ("state of the art", "most modern"), ("state-of-the-art", "most modern"),
+ ("cutting edge", "most advanced"), ("cutting-edge", "most advanced"), ("old school", "old-fashioned"), ("old-school", "old-fashioned"),
+ ("out of date", "old-fashioned"), ("up to date", "modern"), ("all the rage", "very fashionable"), ("in vogue", "fashionable"),
+ ("ten a penny", "very common"), ("one of a kind", "unique"), ("one in a million", "very special"),
+ ("larger than life", "very impressive"), ("the real McCoy", "the real thing"), ("a far cry from", "very different from"),
+ ("apples and oranges", "two completely different things"), ("same old, same old", "nothing new"), ("same old", "nothing new"),
+ ("par for the course", "normal"), ("run-of-the-mill", "ordinary"), ("nothing to write home about", "nothing special"),
+ ("not all it's cracked up to be", "not as good as people say"), ("not my thing", "not what I like"),
+ ("right up my alley", "exactly what I like"), ("up my alley", "what I like"), ("to die for", "excellent"),
+ ("finger-licking good", "very delicious"), ("mouth-watering", "very delicious"), ("eat like a bird", "eat very little"),
+ ("eat like a horse", "eat a lot"), ("eats like a horse", "eats a lot"), ("pig out", "eat too much"), ("pigged out", "ate too much"),
+ ("grab a bite", "eat something quickly"), ("a bite to eat", "something to eat"), 
+ ("make yourself at home", "be comfortable here"), ("the more the merrier", "everyone is welcome"), ("help yourself", "take what you want"),
+ ("after you", "you go first"), ("be my guest", "please, go ahead"), ("long time no talk", "we have not talked for a long time"),
+ ("what's new", "what is happening in your life"), ("what's cooking", "what is happening"), ("what have you been up to", "what have you been doing"),
+ ("how have you been", "how are you"), ("so long", "goodbye"), ("see ya", "goodbye"), ("peace out", "goodbye"),
+ ("take it slow", "do it slowly"), ("easy does it", "carefully"), ("watch your step", "be careful"), ("watch out", "be careful"),
+ ("look out", "be careful"), ("heads-up", "warning"), ("you've got this", "you can do it"), ("you got this", "you can do it"),
+ ("knock 'em dead", "good luck"), ("knock them dead", "good luck"), ("best of luck", "good luck"), ("good call", "good decision"),
+ ("nice one", "well done"), ("way to go", "well done"), ("good job", "well done"), ("props to", "respect to"),
+ ("hats off to", "respect to"), ("kudos to", "praise to"), ("shout out to", "greetings and thanks to"), ("shoutout to", "greetings and thanks to"),
+ 
+ ("vibe check", "mood check"), ("good vibes", "positive feeling"), ("bad vibes", "negative feeling"), ("vibes", "atmosphere"),
+ ("spill the tea", "tell the gossip"), ("ghosted", "stopped answering suddenly"), ("ghost me", "stop answering me suddenly"),
+ ("sus", "suspicious"), ("cringe", "embarrassing"), ("cringy", "embarrassing"),
+ 
+ ("big mood", "I feel the same"), ("same here", "me too"), ("me neither", "neither do I"), ("you do you", "do what you like"),
+ ("on point", "perfect"), ("on fleek", "perfect"), ("it hits different", "it feels special"), ("hits different", "feels special"),
+ ("main character energy", "acting like the most important person"), ("touch grass", "go outside and relax"),
+ ("living rent free in my head", "constantly in my thoughts"),
+]
+IDIOMS += IDIOMS_3
+
 def _regular(v):
     s3 = v + "es" if v.endswith(("s", "sh", "ch", "x", "o")) else (v[:-1] + "ies" if v[-1] == "y" and v[-2] not in "aeiou" else v + "s")
     past = v + "d" if v.endswith("e") else (v[:-1] + "ied" if v[-1] == "y" and v[-2] not in "aeiou" else v + "ed")
@@ -541,6 +799,23 @@ for _v in ("laugh tolerate join respect invent disappoint cancel postpone suppor
 VERB_FORMS.update({"drop": ("drops", "dropped", "dropping"), "chat": ("chats", "chatted", "chatting"),
                    "meet": ("meets", "met", "meeting"), "think": ("thinks", "thought", "thinking"),
                    "drink": ("drinks", "drank", "drinking"), "discover": _regular("discover")})
+
+for _v in ("propose release smile stay rest start contact solve collapse recover reverse return succeed aim persuade exaggerate "
+           "pop bury clear crack laugh cry grin jump climb seal close open push bounce reach talk zip button rack use pig grab watch look "
+           "knock spill ghost slack touch annoy realize remember protect promise trust praise respect help suffer improve "
+           "listen wait want move shout gossip complain rush hurry share search order").split():
+    VERB_FORMS.setdefault(_v, _regular(_v))
+VERB_FORMS.update({
+ "fly": ("flies", "flew", "flying"), "stick": ("sticks", "stuck", "sticking"), "speak": ("speaks", "spoke", "speaking"),
+ "hear": ("hears", "heard", "hearing"), "eat": ("eats", "ate", "eating"), "teach": ("teaches", "taught", "teaching"),
+ "pop": ("pops", "popped", "popping"), "zip": ("zips", "zipped", "zipping"), "grin": ("grins", "grinned", "grinning"),
+ "pig": ("pigs", "pigged", "pigging"), "grab": ("grabs", "grabbed", "grabbing"), "rack": ("racks", "racked", "racking"),
+ "spill": ("spills", "spilled", "spilling"), "win": ("wins", "won", "winning"), "begin": ("begins", "began", "beginning"),
+ "swim": ("swims", "swam", "swimming"), "forgive": ("forgives", "forgave", "forgiving"), "get": ("gets", "got", "getting"),
+ "ride": ("rides", "rode", "riding"), "build": ("builds", "built", "building"), "fight": ("fights", "fought", "fighting"),
+ "buy": ("buys", "bought", "buying"), "send": ("sends", "sent", "sending"), "draw": ("draws", "drew", "drawing"),
+ "wear": ("wears", "wore", "wearing"), "swear": ("swears", "swore", "swearing"), "write": ("writes", "wrote", "writing"),
+})
 AMBIG = {"hit", "cut", "put", "set", "let", "read", "cost", "shot", "beat"}     # same word for base and past
 
 # "cool" as slang for "great" -- but not the weather or a cool drink
@@ -1243,19 +1518,28 @@ def yt_process(jid):
                 yt_cache.pop((j["vid"], j["voice"], j.get("style")), None)
                 shutil.rmtree(j["dir"], ignore_errors=True)
                 return
-            part = lines[i:i + 8]
+            part = lines[i:i + (16 if GEMINI_KEY else 8)]
             base = i
             i += len(part)
             src = [l["text"] for l in part]
-            uz = src if lang == "uz" else translate_all(protect_names([passive_to_active(plain_idioms(x)) for x in src])
-                                                        if lang == "en" else src,
-                                                        lang, lambda f: None)
+            orig = [l.get("src", l["text"]) for l in part]          # the speaker's own words
+            ai = None
+            if GEMINI_KEY and (lang != "uz" or any(l.get("src") for l in part)):
+                ctx = [l.get("src", l["text"]) for l in lines[max(0, base - 4):base]]
+                ai = ai_translate(orig, ctx, j.get("style", "informal"), j.get("src_lang") or ("en" if lang == "uz" else lang))
+            if ai:
+                uz, lang_used = ai, "ai"
+            else:
+                lang_used = lang
+                uz = src if lang == "uz" else translate_all(protect_names([passive_to_active(plain_idioms(x)) for x in src])
+                                                            if lang == "en" else src,
+                                                            lang, lambda f: None)
             if lang != "uz" and not any(u.strip() for u in uz):
                 raise RuntimeError("Tarjima xizmati javob bermadi. Ilovadan foydalaning yoki keyinroq urinib koʻring.")
             texts = []
             for l, u in zip(part, uz):
                 u = use_loanwords(normalize_uz(u), l.get("src", l["text"]))
-                if j.get("style") != "formal":
+                if j.get("style") != "formal" and lang_used != "ai":
                     u = informal_uz(u)
                 texts.append(u)
             done = list(pool.map(lambda a: make_clip(*a), [(base + k, l, u) for k, (l, u) in enumerate(zip(part, texts))]))
@@ -1490,7 +1774,9 @@ def yt_srt(jid: str):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "queued": job_queue.qsize(), "light": LIGHT, "upload": UPLOAD_ON}
+    return {"ok": True, "queued": job_queue.qsize(), "light": LIGHT, "upload": UPLOAD_ON,
+            "ai": bool(GEMINI_KEY), "ai_model": GEMINI_MODEL if GEMINI_KEY else None,
+            "ai_ok": AI_STATS["ok"], "ai_fail": AI_STATS["fail"], "ai_error": AI_STATS["last_error"]}
 
 @app.get("/", response_class=HTMLResponse)
 def home():
