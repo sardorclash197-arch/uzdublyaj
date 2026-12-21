@@ -1809,6 +1809,103 @@ def yt_srt(jid: str):
     return Response(body, media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="uzbek_{j["vid"]}.srt"'})
 
+
+# ---------------------------------------------------------------- live translation (phone listens to any app)
+# The phone sends a few seconds of sound at a time. Gemini hears it and answers with natural spoken Uzbek
+# in one step; the server turns that into a voice clip and sends it straight back.
+LIVE_CTX = {}          # session -> recent sentences, so each piece continues the last one
+LIVE_STATS = {"ok": 0, "silent": 0, "fail": 0}
+
+def ai_listen(wav, context, style="informal"):
+    import urllib.request, urllib.error, base64
+    tone = ("everyday spoken Uzbek, natural and warm, like a popular Uzbek YouTuber") if style != "formal" else \
+           ("polite literary Uzbek, like a TV narrator, but natural")
+    prompt = (
+        "This audio is a few seconds of a video someone is watching on their phone. "
+        "Listen to the speech and translate it into Uzbek (Latin script, use oʻ, gʻ, ʼ) for a live voice-over.\n"
+        f"Style: {tone}.\n"
+        "- Translate the meaning, not word by word; idioms and slang get the Uzbek expression people really use.\n"
+        "- Names of people, brands and places stay names, written as they sound in Uzbek Latin.\n"
+        "- The piece may start or end in the middle of a sentence: translate only what you hear in THIS audio, "
+        "keep it short enough to be spoken in about the same time, and do not repeat the earlier lines.\n"
+        "- If there is no clear speech (only music, singing, noise or silence), or the speech is already Uzbek, "
+        "return an empty uz.\n"
+        'Return ONLY JSON: {"src": "what was said", "uz": "Uzbek translation"}\n'
+        + ("Earlier lines (context only): " + " | ".join(context) if context else ""))
+    parts = [{"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(wav).decode()}}, {"text": prompt}]
+    for attempt in range(2):
+        cfg = {"temperature": 0.4, "responseMimeType": "application/json"}
+        if _AI_NOTHINK[0]:
+            cfg["thinkingConfig"] = {"thinkingBudget": 0} if re.search(r"gemini-2\.", _AI_MODEL[0]) else {"thinkingLevel": "minimal"}
+        body = json.dumps({"contents": [{"parts": parts}], "generationConfig": cfg}).encode()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{_AI_MODEL[0]}:generateContent?key={GEMINI_KEY}"
+        with _AI_LOCK:
+            wait = _AI_LAST[0] + 1.0 - time.time()        # live pieces come every few seconds anyway
+            if wait > 0:
+                time.sleep(wait)
+            _AI_LAST[0] = time.time()
+        try:
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = json.loads(r.read().decode())
+            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            text = re.sub(r"^```(?:json)?|```$", "", text).strip()
+            out = json.loads(text)
+            if isinstance(out, list):
+                out = out[0] if out else {}
+            return {"src": str(out.get("src", "")).strip(), "uz": str(out.get("uz", "")).strip()}
+        except urllib.error.HTTPError as e:
+            AI_STATS["last_error"] = f"live HTTP {e.code}"
+            if e.code == 400 and _AI_NOTHINK[0]:
+                _AI_NOTHINK[0] = False
+                continue
+            if e.code == 404:
+                m = _pick_model()
+                if m and m != _AI_MODEL[0]:
+                    _AI_MODEL[0] = m
+                    continue
+            if e.code in (429, 500, 502, 503):
+                time.sleep(2)
+                continue
+            break
+        except Exception as e:
+            AI_STATS["last_error"] = "live " + str(e)[:100]
+    return None
+
+@app.post("/api/live")
+def live_piece(audio: UploadFile = File(...), session: str = Form(""), style: str = Form("informal"),
+               seq: int = Form(0), voice: str = Form("man")):
+    if not GEMINI_KEY:
+        raise HTTPException(503, "Jonli tarjima uchun AI kaliti sozlanmagan.")
+    wav = audio.file.read(3_000_000)
+    if len(wav) < 8000:
+        return {"uz": "", "audio": ""}
+    session = re.sub(r"[^a-zA-Z0-9-]", "", session)[:40] or "anon"
+    ctx = LIVE_CTX.get(session, [])
+    res = ai_listen(wav, ctx[-3:], "formal" if style == "formal" else "informal")
+    if res is None:
+        LIVE_STATS["fail"] += 1
+        return {"uz": "", "audio": "", "error": AI_STATS["last_error"]}
+    uz = res["uz"]
+    if res["src"]:
+        LIVE_CTX[session] = (ctx + [res["src"]])[-6:]
+    if len(LIVE_CTX) > 500:
+        LIVE_CTX.clear()
+    if not uz.strip(" .…"):
+        LIVE_STATS["silent"] += 1
+        return {"src": res["src"], "uz": "", "audio": ""}
+    uz = normalize_uz(uz)
+    path = os.path.join(WORK, f"live-{uuid.uuid4().hex}.mp3")
+    ok = tts(uz, VOICE_WOMAN if voice == "woman" else VOICE_MAN, path, "+50%")
+    audio_b64 = ""
+    if ok and os.path.exists(path):
+        import base64
+        with open(path, "rb") as f:
+            audio_b64 = base64.b64encode(f.read()).decode()
+        os.remove(path)
+    LIVE_STATS["ok"] += 1
+    return {"src": res["src"], "uz": uz, "audio": audio_b64}
+
 @app.get("/api/ai/check")
 def ai_check(model: str = ""):
     """Times one short translation; optional ?model= to try another model. Never shows the key."""
@@ -1837,7 +1934,8 @@ def ai_models():
 def health():
     return {"ok": True, "queued": job_queue.qsize(), "light": LIGHT, "upload": UPLOAD_ON,
             "ai": bool(GEMINI_KEY), "ai_model": _AI_MODEL[0] if GEMINI_KEY else None,
-            "ai_ok": AI_STATS["ok"], "ai_fail": AI_STATS["fail"], "ai_error": AI_STATS["last_error"]}
+            "ai_ok": AI_STATS["ok"], "ai_fail": AI_STATS["fail"], "ai_error": AI_STATS["last_error"],
+            "live": LIVE_STATS}
 
 @app.get("/", response_class=HTMLResponse)
 def home():
