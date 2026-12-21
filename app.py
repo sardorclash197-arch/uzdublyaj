@@ -1399,7 +1399,7 @@ def janitor():
 # The phone plays the video in YouTube's own player; the server only reads the video's
 # subtitles, translates them and makes one short Uzbek voice clip per line.
 # Nothing is downloaded from YouTube except the subtitle text.
-YT_MAX_LINES = 4000
+YT_MAX_LINES = 8000            # about 3 hours and more
 yt_jobs = {}          # jid -> job
 yt_cache = {}         # (video_id, voice) -> jid
 yt_queue = queue.Queue()
@@ -1554,7 +1554,7 @@ def yt_process(jid):
                 yt_cache.pop((j["vid"], j["voice"], j.get("style")), None)
                 shutil.rmtree(j["dir"], ignore_errors=True)
                 return
-            part = lines[i:i + (16 if GEMINI_KEY else 8)]
+            part = lines[i:i + (24 if GEMINI_KEY else 8)]
             base = i
             i += len(part)
             src = [l["text"] for l in part]
@@ -1699,7 +1699,7 @@ def parse_phone_captions(raw):
         lang = str(d.get("lang") or "en").split("-")[0][:5]
         merged = bool(d.get("merged"))
         snips = []
-        for x in d["snippets"][:6000]:
+        for x in d["snippets"][:40000]:          # raw caption pieces of a 3-hour video
             t = str(x.get("text", ""))[:800]
             if not t.strip() and not (merged and str(x.get("src", "")).strip()):
                 continue                                   # nothing at all on this line
