@@ -276,6 +276,10 @@ async function startYt(url) {
             fd.append("stream", "1"); fd.append("total", String(m.lines.length));
             const rest = m.lines.slice(FIRST), mySt = S;
             (async () => {                                  // background: the rest of the video
+              if (window.AI_ON) {                           // the server's AI translates: send everything now
+                rest.forEach(l => mySt.all.push(mk(l, "")));
+                mySt.tdone = true; return;
+              }
               for (let i = 0; i < rest.length && Y.gen === gen; i += 30) {
                 const part = rest.slice(i, i + 30);
                 const tt = await translateAll(part.map(l => l.text), c.lang, true);
@@ -442,6 +446,7 @@ setInterval(() => { fetch("api/health").catch(() => {}); }, 8 * 60 * 1000);
 
 /* ---------- light server: upload mode may be switched off ---------- */
 fetch("api/health").then(r => r.json()).then(h => {
+  window.AI_ON = !!h.ai;
   if (h.upload === false) {
     $("#filePane").innerHTML = '<div class="card"><b>Hozircha faqat YouTube havolasi ishlaydi.</b>' +
       '<p class="muted">Video yuklash rejimi bu serverda yoqilmagan.</p></div>';
