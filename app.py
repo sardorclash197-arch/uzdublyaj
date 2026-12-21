@@ -1251,14 +1251,14 @@ def pick_voices(wav16k, segs, mode):
     major = max(set(known), key=known.count) if known else VOICE_MAN
     return [v or major for v in voices]
 
-async def _tts(text, voice, path, volume="+0%"):
+async def _tts(text, voice, path, volume="+0%", rate="+0%"):
     import edge_tts
-    await edge_tts.Communicate(text, voice, volume=volume).save(path)
+    await edge_tts.Communicate(text, voice, volume=volume, rate=rate).save(path)
 
-def tts(text, voice, path, volume="+0%"):
+def tts(text, voice, path, volume="+0%", rate="+0%"):
     for attempt in range(4):
         try:
-            asyncio.run(_tts(text, voice, path, volume))
+            asyncio.run(_tts(text, voice, path, volume, rate))
             if os.path.getsize(path) > 0:
                 return True
         except Exception:
@@ -1827,7 +1827,9 @@ def ai_listen(wav, context, style="informal"):
         "- Translate the meaning, not word by word; idioms and slang get the Uzbek expression people really use.\n"
         "- Names of people, brands and places stay names, written as they sound in Uzbek Latin.\n"
         "- The piece may start or end in the middle of a sentence: translate only what you hear in THIS audio, "
-        "keep it short enough to be spoken in about the same time, and do not repeat the earlier lines.\n"
+        "do not repeat the earlier lines.\n"
+        "- This is a live dub: be BRIEF. Say the same meaning in fewer words than the original, drop fillers "
+        "(um, you know, like, I mean) and repetitions, so it can be spoken quickly.\n"
         "- If there is no clear speech (only music, singing, noise or silence), or the speech is already Uzbek, "
         "return an empty uz.\n"
         'Return ONLY JSON: {"src": "what was said", "uz": "Uzbek translation"}\n'
@@ -1874,7 +1876,7 @@ def ai_listen(wav, context, style="informal"):
 
 @app.post("/api/live")
 def live_piece(audio: UploadFile = File(...), session: str = Form(""), style: str = Form("informal"),
-               seq: int = Form(0), voice: str = Form("man")):
+               seq: int = Form(0), voice: str = Form("man"), dur: float = Form(0)):
     if not GEMINI_KEY:
         raise HTTPException(503, "Jonli tarjima uchun AI kaliti sozlanmagan.")
     wav = audio.file.read(3_000_000)
@@ -1896,7 +1898,11 @@ def live_piece(audio: UploadFile = File(...), session: str = Form(""), style: st
         return {"src": res["src"], "uz": "", "audio": ""}
     uz = normalize_uz(uz)
     path = os.path.join(WORK, f"live-{uuid.uuid4().hex}.mp3")
-    ok = tts(uz, VOICE_WOMAN if voice == "woman" else VOICE_MAN, path, "+50%")
+    # Uzbek is longer than English: speak faster so the voice fits the time of the original piece
+    secs = dur or len(wav) / 32000
+    need = len(uz) / 14.0                           # about 14 letters a second at normal speed
+    rate = int(min(45, max(10, (need / max(secs, 1.0) - 1) * 100 + 10)))
+    ok = tts(uz, VOICE_WOMAN if voice == "woman" else VOICE_MAN, path, "+50%", f"+{rate}%")
     audio_b64 = ""
     if ok and os.path.exists(path):
         import base64
