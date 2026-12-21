@@ -885,9 +885,20 @@ def _idiom_regex():
     return pats
 IDIOM_RE = _idiom_regex()
 
+def _idiom_key(en):
+    """A word that must appear in the sentence for this idiom to match (cheap check before the regex)."""
+    w = en.lower().replace("’", "'").split()
+    if w and w[0] in VERB_FORMS and len(w) > 1:
+        w = w[1:]                                   # the verb changes form (hit/hits/hitting): skip it
+    return max(w, key=len) if w else ""
+IDIOM_KEYS = [_idiom_key(en) for _, en, _ in IDIOM_RE]
+
 def plain_idioms(t):
     t = cool_to_great(t)
-    for rx, en, plain in IDIOM_RE:
+    low = t.lower().replace("’", "'")
+    for (rx, en, plain), key in zip(IDIOM_RE, IDIOM_KEYS):
+        if key not in low:
+            continue
         def one(m):
             p = plain
             first = en.split(" ", 1)[0]
@@ -909,7 +920,10 @@ def plain_idioms(t):
             if m.group(0)[:1].isupper():
                 p = p[:1].upper() + p[1:]
             return p
-        t = rx.sub(one, t)
+        new = rx.sub(one, t)
+        if new != t:
+            t = new
+            low = t.lower().replace("’", "'")
     return t
 
 # ---------------------------------------------------------------- passive -> active
