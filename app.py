@@ -1540,7 +1540,7 @@ def yt_process(jid):
             if i >= len(lines):
                 if not j.get("stream") or j.get("final"):
                     break
-                if time.time() - idle > 150:           # the phone stopped sending: finish with what we have
+                if time.time() - j.get("last_push", idle) > 900:   # nothing new for 15 minutes: finish
                     j["total"] = len(lines)
                     break
                 time.sleep(0.3)
@@ -1570,7 +1570,7 @@ def yt_process(jid):
                 uz = src if lang == "uz" else translate_all(protect_names([passive_to_active(plain_idioms(x)) for x in src])
                                                             if lang == "en" else src,
                                                             lang, lambda f: None)
-            if lang != "uz" and not any(u.strip() for u in uz):
+            if lang != "uz" and not any((u or "").strip() for u in uz):
                 raise RuntimeError("Tarjima xizmati javob bermadi. Ilovadan foydalaning yoki keyinroq urinib koʻring.")
             texts = []
             for l, u in zip(part, uz):
@@ -1701,8 +1701,8 @@ def parse_phone_captions(raw):
         snips = []
         for x in d["snippets"][:6000]:
             t = str(x.get("text", ""))[:800]
-            if not t.strip():
-                continue
+            if not t.strip() and not (merged and str(x.get("src", "")).strip()):
+                continue                                   # nothing at all on this line
             item = {"start": float(x["start"]), "dur": float(x.get("dur") or 0), "text": t}
             if merged:
                 item["end"] = float(x.get("end", item["start"] + item["dur"]))
@@ -1774,6 +1774,7 @@ def yt_append(jid: str, captions: str = Form(...), offset: int = Form(0), final:
                 snips = []                               # all empty lines: nothing to add
             j["src_lines"].extend(snips)
             j["got"] = got + len(new)
+            j["last_push"] = time.time()
         if final == "1" and j["got"] >= offset + len(raw):
             j["final"] = True
     return {"have": j["got"], "final": bool(j.get("final"))}
