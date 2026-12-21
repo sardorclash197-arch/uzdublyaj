@@ -26,7 +26,7 @@ LIGHT = os.environ.get("LIGHT") == "1"
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "")
 UPLOAD_ON = (not LIGHT) or bool(GROQ_KEY)
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()      # free key from aistudio.google.com: natural, human translation
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite").strip()   # fast (about 1 s), good Uzbek
 
 VOICE_MAN = "uz-UZ-SardorNeural"
 VOICE_WOMAN = "uz-UZ-MadinaNeural"
@@ -331,7 +331,8 @@ def _pick_model():
     def score(n):
         bad = any(w in n for w in ("image", "tts", "audio", "live", "embedding", "vision", "thinking", "exp", "learnlm", "gemma"))
         ver = [float(x) for x in re.findall(r"gemini-(\d+(?:\.\d+)?)", n)] or [0]
-        return (not bad, "flash" in n and "lite" not in n, "preview" not in n, ver[0], "latest" in n, -len(n))
+        # fast "flash-lite" models answer in about a second; the big "flash" ones were often busy (503) or slow
+        return (not bad, "flash" in n, "preview" not in n, "lite" in n, ver[0], "latest" in n, -len(n))
     names.sort(key=score, reverse=True)
     return names[0] if names else None
 
