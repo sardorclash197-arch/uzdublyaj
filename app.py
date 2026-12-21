@@ -313,6 +313,27 @@ AI_STATS = {"ok": 0, "fail": 0, "last_error": ""}
 _AI_LOCK = threading.Lock()
 _AI_LAST = [0.0]
 
+_AI_MODEL = [GEMINI_MODEL]
+
+def _pick_model():
+    """Ask Google which models this key can use and take the newest plain Flash model."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_KEY}&pageSize=200",
+                                    timeout=20) as r:
+            models = json.loads(r.read().decode()).get("models", [])
+    except Exception as e:
+        AI_STATS["last_error"] = "model list: " + str(e)[:80]
+        return None
+    names = [m["name"].split("/", 1)[-1] for m in models
+             if "generateContent" in m.get("supportedGenerationMethods", [])]
+    def score(n):
+        bad = any(w in n for w in ("image", "tts", "audio", "live", "embedding", "vision", "thinking", "exp", "learnlm", "gemma"))
+        ver = [float(x) for x in re.findall(r"gemini-(\d+(?:\.\d+)?)", n)] or [0]
+        return (not bad, "flash" in n and "lite" not in n, "preview" not in n, ver[0], "latest" in n, -len(n))
+    names.sort(key=score, reverse=True)
+    return names[0] if names else None
+
 def ai_translate(lines, context, style="informal", src_lang="en"):
     """lines: source sentences; context: a few earlier source sentences. Returns Uzbek lines or None."""
     if not GEMINI_KEY or not lines:
@@ -342,8 +363,8 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
         + "Lines to translate:\n" + "\n".join(f"{k + 1}. {t}" for k, t in enumerate(lines)))
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
                        "generationConfig": {"temperature": 0.5, "responseMimeType": "application/json"}}).encode()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
     for attempt in range(3):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{_AI_MODEL[0]}:generateContent?key={GEMINI_KEY}"
         with _AI_LOCK:                               # the free tier allows only a few requests per minute
             wait = _AI_LAST[0] + 4.2 - time.time()
             if wait > 0:
@@ -365,7 +386,13 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
             AI_STATS["last_error"] = f"wrong line count {len(out)}/{len(lines)}"
         except urllib.error.HTTPError as e:
             AI_STATS["last_error"] = f"HTTP {e.code}"
-            if e.code in (400, 401, 403, 404):          # bad key or model name: do not keep trying
+            if e.code == 404:                           # model retired or renamed: find the current one
+                m = _pick_model()
+                if m and m != _AI_MODEL[0]:
+                    _AI_MODEL[0] = m
+                    continue
+                break
+            if e.code in (400, 401, 403):               # bad key: do not keep trying
                 break
             time.sleep(6 * (attempt + 1))               # 429 / 5xx: wait and try again
         except Exception as e:
@@ -1775,7 +1802,7 @@ def yt_srt(jid: str):
 @app.get("/api/health")
 def health():
     return {"ok": True, "queued": job_queue.qsize(), "light": LIGHT, "upload": UPLOAD_ON,
-            "ai": bool(GEMINI_KEY), "ai_model": GEMINI_MODEL if GEMINI_KEY else None,
+            "ai": bool(GEMINI_KEY), "ai_model": _AI_MODEL[0] if GEMINI_KEY else None,
             "ai_ok": AI_STATS["ok"], "ai_fail": AI_STATS["fail"], "ai_error": AI_STATS["last_error"]}
 
 @app.get("/", response_class=HTMLResponse)
