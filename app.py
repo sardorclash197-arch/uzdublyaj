@@ -314,6 +314,7 @@ _AI_LOCK = threading.Lock()
 _AI_LAST = [0.0]
 
 _AI_MODEL = [GEMINI_MODEL]
+_AI_NOTHINK = [True]          # ask the model to answer straight away, without long "thinking"
 
 def _pick_model():
     """Ask Google which models this key can use and take the newest plain Flash model."""
@@ -361,9 +362,13 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
         "Return ONLY a JSON array of strings.\n\n"
         + ("Earlier lines (for context only, do not translate):\n" + "\n".join(context) + "\n\n" if context else "")
         + "Lines to translate:\n" + "\n".join(f"{k + 1}. {t}" for k, t in enumerate(lines)))
-    body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
-                       "generationConfig": {"temperature": 0.5, "responseMimeType": "application/json"}}).encode()
+    def make_body():
+        cfg = {"temperature": 0.5, "responseMimeType": "application/json"}
+        if _AI_NOTHINK[0]:
+            cfg["thinkingConfig"] = {"thinkingBudget": 0} if re.search(r"gemini-2\.", _AI_MODEL[0]) else {"thinkingLevel": "minimal"}
+        return json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}).encode()
     for attempt in range(3):
+        body = make_body()
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{_AI_MODEL[0]}:generateContent?key={GEMINI_KEY}"
         with _AI_LOCK:                               # the free tier allows only a few requests per minute
             wait = _AI_LAST[0] + 4.2 - time.time()
@@ -372,7 +377,7 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
             _AI_LAST[0] = time.time()
         try:
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=40) as r:
+            with urllib.request.urlopen(req, timeout=90) as r:
                 data = json.loads(r.read().decode())
             text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
             text = re.sub(r"^```(?:json)?|```$", "", text).strip()
@@ -392,6 +397,9 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
                     _AI_MODEL[0] = m
                     continue
                 break
+            if e.code == 400 and _AI_NOTHINK[0]:        # this model does not accept the no-thinking setting
+                _AI_NOTHINK[0] = False
+                continue
             if e.code in (400, 401, 403):               # bad key: do not keep trying
                 break
             time.sleep(6 * (attempt + 1))               # 429 / 5xx: wait and try again
@@ -1798,6 +1806,30 @@ def yt_srt(jid: str):
                    for k, l in enumerate(j["lines"], 1))
     return Response(body, media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="uzbek_{j["vid"]}.srt"'})
+
+@app.get("/api/ai/check")
+def ai_check(model: str = ""):
+    """Times one short translation; optional ?model= to try another model. Never shows the key."""
+    if not GEMINI_KEY:
+        return {"ai": False}
+    if model:
+        _AI_MODEL[0] = model
+    t0 = time.time()
+    out = ai_translate(["Hey guys, it was a piece of cake!"], [], "informal", "en")
+    return {"model": _AI_MODEL[0], "no_thinking": _AI_NOTHINK[0], "seconds": round(time.time() - t0, 1),
+            "result": out, "error": AI_STATS["last_error"]}
+
+@app.get("/api/ai/models")
+def ai_models():
+    if not GEMINI_KEY:
+        return {"ai": False}
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_KEY}&pageSize=200", timeout=20) as r:
+            ms = json.loads(r.read().decode()).get("models", [])
+        return [m["name"].split("/", 1)[-1] for m in ms if "generateContent" in m.get("supportedGenerationMethods", [])]
+    except Exception as e:
+        return {"error": str(e)[:120]}
 
 @app.get("/api/health")
 def health():
