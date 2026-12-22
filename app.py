@@ -1968,27 +1968,65 @@ def yt_process(jid):
         speed = int(min(40, max(0, (len(u) / 14.0 / slot - 1) * 100 + 5)))
         return tts(speak_names(u, l.get("src", l["text"])), voice, clip, "+50%", f"+{speed}%")
 
-    with ThreadPoolExecutor(max_workers=4) as pool:                # 4 clips at the same time
+    # Voices are made by 10 workers at once, while the next sentences are already being translated,
+    # and every sentence is handed to the phone the moment its voice is ready (in order).
+    from collections import deque
+    pending = deque()                                          # (n, line, text, future) in order
+
+    plock = threading.Lock()
+
+    def publish(block=False):
+        with plock:
+            while pending and (block or pending[0][3].done()):
+                publish_one()
+
+    def publish_one():
+            n, l, u, fut = pending.popleft()
+            try:
+                ok = bool(fut.result())
+            except Exception:
+                ok = False
+            j["lines"].append({"n": n, "start": round(l["start"], 2), "end": round(l["end"], 2),
+                               "src": l.get("src", l["text"]), "uz": u, "audio": ok})
+            j["updated"] = time.time()
+            j["progress"] = min(99, int(len(j["lines"]) / max(j.get("total") or len(lines), 1) * 100))
+
+    stop_pub = threading.Event()
+
+    def publisher():                                           # hands ready sentences to the phone at once,
+        while not stop_pub.is_set() and yt_jobs.get(jid) is j and j.get("state") != "error":   # even while the next ones are translated
+            publish()
+            time.sleep(0.1)
+
+    threading.Thread(target=publisher, daemon=True).start()
+    with ThreadPoolExecutor(max_workers=10) as pool:               # 10 clips at the same time
         i, idle = 0, time.time()
         while True:
+            publish()
             if i >= len(lines):
                 if not j.get("stream") or j.get("final"):
                     break
                 if time.time() - j.get("last_push", idle) > 900:   # nothing new for 15 minutes: finish
                     j["total"] = len(lines)
                     break
-                time.sleep(0.3)
+                time.sleep(0.2)
                 if time.time() - j.get("seen", time.time()) <= 180:
                     continue
             idle = time.time()
             if time.time() - j.get("seen", time.time()) > 180:
                 # nobody has asked about this video for 3 minutes: stop and free the server.
                 # If the phone comes back it gets "not found" and starts the job again.
+                stop_pub.set()
+                for p in list(pending):
+                    p[3].cancel()
                 yt_jobs.pop(jid, None)
                 yt_cache.pop((j["vid"], j["voice"], j.get("style")), None)
                 shutil.rmtree(j["dir"], ignore_errors=True)
                 return
-            size = 4 if i == 0 else (10 if i < 14 else (24 if GEMINI_KEY else 8))   # small first batch: voice starts in seconds
+            while len(pending) > 80:                               # far ahead already: let the voices catch up
+                time.sleep(0.2)
+                publish()
+            size = 4 if i == 0 else (12 if i < 16 else (30 if GEMINI_KEY else 10))   # small first batch: voice starts in seconds
             part = lines[i:i + size]
             base = i
             i += len(part)
@@ -2020,12 +2058,12 @@ def yt_process(jid):
                 if j.get("style") != "formal" and lang_used != "ai":
                     u = informal_uz(u)
                 texts.append(u)
-            done = list(pool.map(lambda a: make_clip(*a), [(base + k, l, u) for k, (l, u) in enumerate(zip(part, texts))]))
-            for k, (l, u, ok) in enumerate(zip(part, texts, done)):
-                j["lines"].append({"n": base + k, "start": round(l["start"], 2), "end": round(l["end"], 2),
-                                   "src": l.get("src", l["text"]), "uz": u, "audio": ok})
-            j["updated"] = time.time()
-            j["progress"] = min(99, int(len(j["lines"]) / max(j.get("total") or len(lines), 1) * 100))
+            with plock:
+                for k, (l, u) in enumerate(zip(part, texts)):
+                    pending.append((base + k, l, u, pool.submit(make_clip, base + k, l, u)))
+            publish()
+        stop_pub.set()
+        publish(block=True)
     j.update(state="done", progress=100, message="Tayyor!")
 
 def yt_worker():
