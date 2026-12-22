@@ -451,12 +451,13 @@ async function pushRest(S) {
         const last = S.tdone && S.have + chunk.length >= n;
         const f = new FormData();
         f.append("captions", JSON.stringify({ lang: "uz", merged: true, snippets: chunk }));
-        f.append("offset", String(S.have)); f.append("final", last ? "1" : "");
-        if (S.total) f.append("total", String(S.total));
+        const base = S.base || 0;                             // the job may have started part-way through
+        f.append("offset", String(S.have - base)); f.append("final", last ? "1" : "");
+        if (S.total) f.append("total", String(S.total - base));
         const r = await fetch("api/yt/" + Y.job + "/append", { method: "POST", body: f });
         if (r.ok) {
           const j = await r.json();
-          S.have = Math.max(S.have, j.have);
+          S.have = Math.max(S.have, j.have + base);
           if (j.final || (last && S.have >= n)) return;
           if (S.have < n) continue;                           // more to send right away
         }
@@ -474,11 +475,24 @@ async function ytPoll(id) {
       // the server restarted and forgot the job: start it again and carry on from the same line
       Y.retries++;
       ytMsg("Davom ettirilmoqda…", null);
-      const r2 = await fetch("api/yt", { method: "POST", body: Y.form });
+      // long videos: start the new job from where the video is now, not from the beginning
+      let body = Y.form, k0 = 0;
+      if (Y.s && Y.s.all.length > Y.s.first) {
+        const t = (Y.ready && Y.player.getCurrentTime) ? Y.player.getCurrentTime() : 0;
+        while (k0 < Y.s.all.length && Y.s.all[k0].end < t) k0++;
+        k0 = Math.max(0, Math.min(k0 - 2, Y.s.all.length - 1));
+        body = new FormData();
+        for (const [k, v] of Y.form.entries()) if (k !== "captions" && k !== "total") body.append(k, v);
+        body.append("captions", JSON.stringify({ lang: "uz", merged: true, snippets: Y.s.all.slice(k0, k0 + 25) }));
+        body.append("total", String(Math.max((Y.s.total || Y.s.all.length) - k0, 1)));
+      }
+      const r2 = await fetch("api/yt", { method: "POST", body });
       if (r2.ok) {
         Y.job = (await r2.json()).job_id;
-        if (Y.s) Y.s.have = Y.s.first;                        // the new job has only the first sentences: send the rest again
-        setTimeout(() => ytPoll(Y.job), 2000); return;
+        if (Y.s) { Y.s.base = k0; Y.s.have = Math.min(k0 + 25, Y.s.all.length); }   // send the rest again from there
+        for (const p of Y.blobs.values()) p.then(u => u && URL.revokeObjectURL(u));
+        Y.blobs = new Map(); Y.lines = []; Y.cur = -1;                // the old voices belonged to the old job
+        setTimeout(() => ytPoll(Y.job), 1000); return;
       }
     }
     const j = await r.json();
