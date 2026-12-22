@@ -2033,10 +2033,7 @@ def yt_process(jid):
             src = [l["text"] for l in part]
             orig = [l.get("src", l["text"]) for l in part]          # the speaker's own words
             ai = None
-            # the very first sentences go through quick Google translation, so the voice starts at once;
-            # the AI (a few seconds per request) takes over from the next sentences
-            quick_start = base == 0 and lang == "uz" and all(not (l["text"] or "").strip() for l in part)
-            if GEMINI_KEY and not quick_start and (lang != "uz" or any(l.get("src") for l in part)):
+            if GEMINI_KEY and (lang != "uz" or any(l.get("src") for l in part)):
                 ctx = [l.get("src", l["text"]) for l in lines[max(0, base - 4):base]]
                 ai = ai_translate(orig, ctx, j.get("style", "informal"), j.get("src_lang") or ("en" if lang == "uz" else lang))
             if ai:
