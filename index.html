@@ -53,11 +53,32 @@
   <div class="tabs">
     <button id="tabYt" class="on">🔗 YouTube havola</button>
     <button id="tabFile">📁 Mening videom</button>
-    <button id="tabLive">🎧 Jonli</button>
+    <button id="tabLive">📺 Avto / Jonli</button>
   </div>
 
   <!-- ============ live: listens to any app and speaks Uzbek ============ -->
   <section id="livePane" hidden>
+    <div class="card">
+      <label class="t">📺 Avto dublyaj — YouTube ilovasining oʻzida</label>
+      <p class="muted">Havolani nusxalash shart emas. Bir marta yoqing, keyin videolarni odatdagidek <b>YouTube ilovasida</b> koʻring —
+        oʻzbekcha ovoz oʻzi, video bilan bir vaqtda gapiradi. Boshqa videoga oʻtsangiz, ovoz ham oʻzi almashadi.
+        Pauza, orqaga-oldinga oʻtkazish ham kuzatiladi.</p>
+      <label class="t" style="margin-top:12px">Ovoz</label>
+      <div class="voices">
+        <label><input type="radio" name="autovoice" value="man" checked>Erkak</label>
+        <label><input type="radio" name="autovoice" value="woman">Ayol</label>
+      </div>
+      <label class="t" style="margin-top:12px">Uslub</label>
+      <div class="voices">
+        <label><input type="radio" name="autostyle" value="informal" checked>Oddiy (soʻzlashuv)</label>
+        <label><input type="radio" name="autostyle" value="formal">Rasmiy</label>
+      </div>
+      <button id="autoGo" style="margin-top:14px">▶ Avto dublyajni yoqish</button>
+      <p id="autoMsg" class="muted" style="margin-top:10px"></p>
+      <p class="muted" style="margin-top:10px">Birinchi marta: Android «Bildirishnomalarga ruxsat» oynasini ochadi → <b>UzDublyaj</b> ni yoqing → ilovaga qayting.
+        Agar tugma kulrang boʻlsa (Android 13+): <a href="#" id="autoInfo">Ilova haqida</a> → yuqoridagi ⋮ → «Cheklangan sozlamalarga ruxsat berish» → keyin qayta yoqing.
+        Toʻxtatish — bildirishnomadagi «To‘xtatish» tugmasi. Subtitri yoʻq videolar uchun pastdagi «Jonli tarjima»dan foydalaning.</p>
+    </div>
     <div class="card">
       <label class="t">Jonli tarjima</label>
       <p class="muted">YouTube, Instagram, TikTok, Telegram — telefonda nima oʻynasa, ilova uni eshitib, oʻzbekcha ovoz bilan aytib beradi.
@@ -170,6 +191,32 @@ $("#liveGo").onclick = () => {
   window.UzNative.liveStart(st);
 };
 if (liveSupported()) { try { window.__uzLive(!!window.UzNative.liveState(), window.UzNative.liveState()); } catch (e) {} }
+
+/* ---------- auto dub over the YouTube app (needs app version 4+) ---------- */
+function autoSupported() { return !!(window.UzNative && window.UzNative.autoStart); }
+window.__uzAuto = (on, st, access, pending) => {
+  const b = $("#autoGo");
+  b.dataset.on = on ? "1" : "";
+  b.textContent = on ? "⏹ Avto dublyajni oʻchirish" : "▶ Avto dublyajni yoqish";
+  const M = { waiting: "✅ Yoqildi. Endi YouTube ilovasini ochib, istalgan videoni koʻring.",
+              loading: "⏳ Video topildi, tarjima tayyorlanmoqda…", playing: "▶ Oʻzbekcha ovoz ishlayapti.",
+              error: "⚠ Bu videoni tarjima qilib boʻlmadi — sababi bildirishnomada. «Jonli tarjima»ni sinab koʻring.",
+              noaccess: "Bildirishnomalarga ruxsat oʻchiq. Tugmani qayta bosing." };
+  $("#autoMsg").textContent = on ? (M[st] || M.waiting)
+    : (pending && !access ? "Roʻyxatdan UzDublyaj ni topib yoqing, keyin shu yerga qayting." : "");
+};
+$("#autoGo").onclick = () => {
+  if (!autoSupported()) {
+    $("#autoMsg").innerHTML = 'Bu imkoniyat uchun ilovaning yangi versiyasi (1.4) kerak. <a href="' + APK_URL + '">Yangi APK ni yuklab olish</a> (eskisini oʻchirib, keyin oʻrnating).';
+    return;
+  }
+  if ($("#autoGo").dataset.on) { window.UzNative.autoStop(); return; }
+  window.UzNative.autoStart(document.querySelector('input[name="autostyle"]:checked').value,
+                            document.querySelector('input[name="autovoice"]:checked').value);
+};
+$("#autoInfo").onclick = e => { e.preventDefault(); if (window.UzNative && window.UzNative.openAppInfo) window.UzNative.openAppInfo(); };
+if (autoSupported()) { try { const st = window.UzNative.autoState(); window.__uzAuto(!!st, st, true, false); } catch (e) {} }
+setInterval(() => { if (autoSupported() && $("#autoGo").dataset.on) { try { const st = window.UzNative.autoState(); window.__uzAuto(!!st, st, true, false); } catch (e) {} } }, 2000);
 $("#tabYt").onclick = () => tab("yt");
 $("#tabFile").onclick = () => tab("file");
 
@@ -216,8 +263,9 @@ async function poll(id) {
 // The video plays in YouTube's official player. Uzbek clips are played on top,
 // each one when the video reaches its line, sped up a little if it is longer than its slot.
 const Y = { job: null, lines: [], done: false, player: null, ready: false, cur: -1, started: false,
-            waiting: false, voice: new Audio(), apiLoaded: null };
-Y.voice.preload = "auto";
+            waiting: false, voices: [new Audio(), new Audio()], apiLoaded: null, blobs: new Map() };
+Y.voice = Y.voices[0];
+Y.voices.forEach(a => { a.preload = "auto"; });
 
 function ytApi() {
   if (!Y.apiLoaded) Y.apiLoaded = new Promise(res => {
@@ -305,32 +353,55 @@ async function startYt(url) {
     $("#ytGo").textContent = "Oʻzbekcha koʻrish";
     if (!c.ok) { $("#ytGo").textContent = "Oʻzbekcha koʻrish"; $("#ytGo").disabled = false; alert(c.error || "Subtitrlarni olib boʻlmadi."); return; }
     let payload = { lang: c.lang, snippets: c.snippets };
+    fd.append("src_lang", c.lang || "");
+    const LN = { en: "Inglizcha", ru: "Ruscha", es: "Ispancha", pt: "Portugalcha", ja: "Yaponcha", tr: "Turkcha", de: "Nemischa",
+                 fr: "Fransuzcha", ko: "Koreyscha", zh: "Xitoycha", ar: "Arabcha", hi: "Hindcha", it: "Italyancha", uz: "Oʻzbekcha" };
+    if (LN[c.lang]) { $("#ytGo").textContent = "Video tili: " + LN[c.lang]; await new Promise(z => setTimeout(z, 600)); }
     if (c.lang !== "uz" && window.UzNative.translate) {
       // join pieces into sentences on the server, translate them on the phone
       $("#ytGo").textContent = "Tarjima qilinmoqda…";
       try {
-        $("#ytGo").textContent = "Gaplar tayyorlanmoqda… (" + payload.snippets.length + " ta qism)";
-        const mf = new FormData(); mf.append("captions", JSON.stringify(payload));
-        const m = await (await fetch("api/yt/merge", { method: "POST", body: mf })).json();
-        const FIRST = 25;                                    // start after these; translate the rest while watching
-        const head = m.lines.slice(0, FIRST);
-        const t = await translateAll(head.map(l => l.text), c.lang);
-        if (t.ok && t.lines.some(x => x && x.trim())) {
-          const mk = (l, x) => ({ start: l.start, end: l.end, dur: l.end - l.start, text: x || "", src: l.text });
+        const sn = payload.snippets, wait = ms => new Promise(z => setTimeout(z, ms));
+        let cut = sn.length;
+        if (sn.length > 220) {               // long video: prepare the first minutes now, the rest while it plays
+          cut = 150;
+          while (cut < 260 && cut < sn.length && !/[.!?…]["')\]]?\s*$/.test(sn[cut - 1].text || "")) cut++;
+        }
+        const merge = async arr => {
+          const mf = new FormData(); mf.append("captions", JSON.stringify({ lang: c.lang, snippets: arr }));
+          return (await (await fetch("api/yt/merge", { method: "POST", body: mf })).json()).lines;
+        };
+        $("#ytGo").textContent = "Gaplar tayyorlanmoqda…";
+        const lines0 = await merge(sn.slice(0, cut));
+        const est = cut < sn.length ? Math.round(lines0.length * sn.length / cut) : lines0.length;
+        const FIRST = Math.min(25, lines0.length);       // start after these; the rest goes while watching
+        const head = lines0.slice(0, FIRST);
+        const mk = (l, x) => ({ start: l.start, end: l.end, dur: l.end - l.start, text: x || "", src: l.text });
+        // with the server's AI the phone does not need to translate first: start straight away
+        const t = window.AI_ON ? { ok: true, lines: head.map(() => "") } : await translateAll(head.map(l => l.text), c.lang);
+        if (window.AI_ON || (t.ok && t.lines.some(x => x && x.trim()))) {
           payload = { lang: "uz", merged: true, snippets: head.map((l, i) => mk(l, t.lines[i])) };
-          if (m.lines.length > FIRST) {
-            S = { all: payload.snippets.slice(), first: FIRST, have: FIRST, tdone: false };
-            fd.append("stream", "1"); fd.append("total", String(m.lines.length));
-            const rest = m.lines.slice(FIRST), mySt = S;
-            (async () => {                                  // background: the rest of the video
-              if (window.AI_ON) {                           // the server's AI translates: send everything now
-                rest.forEach(l => mySt.all.push(mk(l, "")));
-                mySt.tdone = true; return;
-              }
-              for (let i = 0; i < rest.length && Y.gen === gen; i += 30) {
-                const part = rest.slice(i, i + 30);
+          if (lines0.length > FIRST || cut < sn.length) {
+            S = { all: payload.snippets.slice(), first: FIRST, have: FIRST, tdone: false, total: 0 };
+            fd.append("stream", "1"); fd.append("total", String(est));
+            const mySt = S;
+            const feed = async arr => {
+              if (window.AI_ON) { arr.forEach(l => mySt.all.push(mk(l, ""))); return; }
+              for (let i = 0; i < arr.length && Y.gen === gen; i += 30) {
+                const part = arr.slice(i, i + 30);
                 const tt = await translateAll(part.map(l => l.text), c.lang, true);
                 part.forEach((l, k) => mySt.all.push(mk(l, tt.lines[k])));
+              }
+            };
+            (async () => {                                  // background: the rest of the video
+              await feed(lines0.slice(FIRST));
+              if (cut < sn.length) {
+                await wait(4000);                           // let the first sentences get their voice first
+                let more = null;
+                for (let a = 0; a < 3 && !more && Y.gen === gen; a++) {
+                  try { more = await merge(sn.slice(cut)); } catch (e) { await wait(3000); }
+                }
+                if (more) { mySt.total = lines0.length + more.length; await feed(more); }
               }
               mySt.tdone = true;
             })();
@@ -346,10 +417,12 @@ async function startYt(url) {
   catch (e) { $("#ytGo").disabled = false; alert("Internet aloqasini tekshiring."); return; }
   $("#ytGo").disabled = false;
   if (!r.ok) { alert(j.detail || "Xatolik"); return; }
+  for (const p of Y.blobs.values()) p.then(u => u && URL.revokeObjectURL(u));
+  Y.blobs = new Map();
   Object.assign(Y, { job: j.job_id, lines: [], done: false, cur: -1, started: false, waiting: false,
                      form: fd, retries: 0, s: S || null });
   if (S) pushRest(S);
-  Y.voice.pause();
+  Y.voices.forEach(a => a.pause());
   $("#ytBox").hidden = false; $("#sub").textContent = ""; $("#orig").textContent = "";
   $("#ytPlay").hidden = false; $("#ytSrt").hidden = true;
   ytMsg("Subtitrlar olinmoqda…", 0);
@@ -379,6 +452,7 @@ async function pushRest(S) {
         const f = new FormData();
         f.append("captions", JSON.stringify({ lang: "uz", merged: true, snippets: chunk }));
         f.append("offset", String(S.have)); f.append("final", last ? "1" : "");
+        if (S.total) f.append("total", String(S.total));
         const r = await fetch("api/yt/" + Y.job + "/append", { method: "POST", body: f });
         if (r.ok) {
           const j = await r.json();
@@ -420,12 +494,13 @@ async function ytPoll(id) {
     ytMsg(j.total ? "Tarjima: " + Y.lines.length + " / " + j.total + " gap" : (j.message || "Tayyorlanmoqda…"), pct);
     preload();
   } catch (e) {}
-  setTimeout(() => ytPoll(id), 2000);
+  setTimeout(() => ytPoll(id), Y.lines.length < 6 ? 700 : 2000);   // ask often until the first voices are ready
 }
 
 // tapping our own button counts as the user's permission to play sound on phones
 $("#ytPlay").onclick = async () => {
-  try { Y.voice.src = "data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4LjI5LjEwMAAAAAAAAAAAAAAA//tQwAAAAAAAAAAAAAAAAAAAAAAASW5mbwAAAA8AAAACAAABhgC7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7//////////////////////////////////////////////////////////////////8AAAAATGF2YzU4LjU0AAAAAAAAAAAAAAAAJAAAAAAAAAAAAYYoRBqpAAAAAAAAAAAAAAAAAAAA"; await Y.voice.play(); Y.voice.pause(); } catch (e) {}
+  const SIL = "data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4LjI5LjEwMAAAAAAAAAAAAAAA//tQwAAAAAAAAAAAAAAAAAAAAAAASW5mbwAAAA8AAAACAAABhgC7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7//////////////////////////////////////////////////////////////////8AAAAATGF2YzU4LjU0AAAAAAAAAAAAAAAAJAAAAAAAAAAAAYYoRBqpAAAAAAAAAAAAAAAAAAAA";
+  for (const a of Y.voices) { try { a.src = SIL; await a.play(); a.pause(); } catch (e) {} }
   Y.started = true; $("#ytPlay").hidden = true;
   if (Y.ready) Y.player.playVideo();
 };
@@ -437,7 +512,7 @@ function onState(e) {
     Y.player.setVolume(+$("#bg").value);
     if (Y.voice.src && Y.cur >= 0 && Y.voice.currentTime < (Y.voice.duration || 0)) Y.voice.play().catch(() => {});
   } else if (e.data === YT.PlayerState.PAUSED || e.data === YT.PlayerState.BUFFERING || e.data === YT.PlayerState.ENDED) {
-    if (!Y.waiting) Y.voice.pause();
+    if (!Y.waiting) Y.voices.forEach(a => a.pause());
   }
 }
 
@@ -447,28 +522,54 @@ function lineAt(t) {             // last line that has started by time t
   return k;
 }
 function clipUrl(n) { return "api/yt/" + Y.job + "/clip/" + n; }
+// clips are downloaded ahead into memory, so each sentence starts the moment it is due (no loading gap)
+function getClip(n) {
+  if (!Y.blobs.has(n)) {
+    const job = Y.job;
+    Y.blobs.set(n, fetch(clipUrl(n)).then(r => r.ok ? r.blob() : null)
+      .then(b => (b && job === Y.job) ? URL.createObjectURL(b) : null).catch(() => null));
+  }
+  return Y.blobs.get(n);
+}
 function preload() {
   const k = Math.max(Y.cur, 0);
-  for (let i = k + 1; i <= k + 3 && i < Y.lines.length; i++)
-    if (Y.lines[i].audio && !Y.lines[i].pre) { Y.lines[i].pre = 1; fetch(clipUrl(Y.lines[i].n)).catch(() => {}); }
+  for (let i = k; i <= k + 5 && i < Y.lines.length; i++)
+    if (Y.lines[i].audio) getClip(Y.lines[i].n);
+  for (const [n, p] of Y.blobs)                                  // free sentences already spoken
+    if (Y.lines[k] && n < Y.lines[k].n - 2) { p.then(u => u && URL.revokeObjectURL(u)); Y.blobs.delete(n); }
 }
 
-function playLine(k, t) {
+function fadeOut(a) {                    // a short fade instead of a hard cut between two sentences
+  if (a.paused) return;
+  let v = 1;
+  const t = setInterval(() => { v -= 0.25; if (v <= 0) { clearInterval(t); a.pause(); a.volume = 1; } else a.volume = v; }, 30);
+}
+
+async function playLine(k) {
   const L = Y.lines[k];
   Y.cur = k;
   $("#sub").textContent = L.uz; $("#orig").textContent = L.src;
   preload();
-  if (!L.audio) { Y.voice.pause(); return; }
+  if (!L.audio) { Y.voices.forEach(fadeOut); return; }
+  const url = (await getClip(L.n)) || clipUrl(L.n);
+  if (Y.cur !== k) return;                                        // the video moved on meanwhile
+  const old = Y.voice, a = Y.voices[Y.voices[0] === old ? 1 : 0];
+  Y.voice = a;
+  fadeOut(old);
   const next = Y.lines[k + 1];
   const slot = Math.max((next ? next.start : L.end + 3) - L.start, 0.6);
-  Y.voice.src = clipUrl(L.n);
-  Y.voice.onloadedmetadata = () => {
-    const rate = Math.min(Math.max(Y.voice.duration / slot, 1), 1.6);
-    Y.voice.playbackRate = rate;
+  a.volume = 1;
+  a.onloadedmetadata = () => {
+    if (Y.cur !== k) return;
+    const rate = Math.min(Math.max(a.duration / slot, 1), 1.35);   // the voice is already made to fit; only a small push here
+    a.playbackRate = rate;
+    try { a.preservesPitch = true; } catch (e) {}
+    const t = Y.player.getCurrentTime();
     const off = (t - L.start) * rate;
-    if (off > 0.4) Y.voice.currentTime = Math.min(off, Math.max(Y.voice.duration - 0.1, 0));
-    if (Y.ready && Y.player.getPlayerState() === YT.PlayerState.PLAYING) Y.voice.play().catch(() => {});
+    if (off > 0.4) a.currentTime = Math.min(off, Math.max(a.duration - 0.1, 0));
+    if (Y.ready && Y.player.getPlayerState() === YT.PlayerState.PLAYING) a.play().catch(() => {});
   };
+  a.src = url;
 }
 
 setInterval(() => {
@@ -485,8 +586,12 @@ setInterval(() => {
   if (st !== YT.PlayerState.PLAYING) return;
   const k = lineAt(t);
   if (k < 0) { $("#sub").textContent = ""; return; }
-  if (k !== Y.cur) playLine(k, t);       // reached normally, or after a jump (starts mid-clip)
-}, 150);
+  if (k !== Y.cur) {
+    const a = Y.voice, left = a.paused || !a.duration ? 0 : (a.duration - a.currentTime) / (a.playbackRate || 1);
+    if (k === Y.cur + 1 && left > 0 && left < 0.7) return;          // last word of the previous sentence: let it finish
+    playLine(k);                       // reached normally, or after a jump (starts mid-clip)
+  }
+}, 100);
 
 // the free server falls asleep after 15 minutes without visitors: a small ping keeps it awake while the app is open
 setInterval(() => { fetch("api/health").catch(() => {}); }, 8 * 60 * 1000);

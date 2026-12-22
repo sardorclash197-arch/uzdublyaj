@@ -336,6 +336,10 @@ def _pick_model():
     names.sort(key=score, reverse=True)
     return names[0] if names else None
 
+LANG_NAMES = {"en": "English", "ru": "Russian", "es": "Spanish", "pt": "Portuguese", "ja": "Japanese", "tr": "Turkish",
+              "ar": "Arabic", "de": "German", "fr": "French", "ko": "Korean", "zh": "Chinese", "hi": "Hindi",
+              "it": "Italian", "kk": "Kazakh", "tg": "Tajik", "fa": "Persian"}
+
 def ai_translate(lines, context, style="informal", src_lang="en"):
     """lines: source sentences; context: a few earlier source sentences. Returns Uzbek lines or None."""
     if not GEMINI_KEY or not lines:
@@ -346,14 +350,35 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
            ("polite, correct literary Uzbek, like a TV documentary narrator, but still natural and easy to listen to")
     prompt = (
         "You are a professional Uzbek dubbing translator. Translate the numbered lines of a video transcript "
-        f"(source language: {src_lang}) into Uzbek in Latin script (use oʻ, gʻ, ʼ).\n"
-        f"Style: {tone}.\n"
+        f"(source language: {LANG_NAMES.get(src_lang, src_lang)}) into Uzbek in Latin script (use oʻ, gʻ, ʼ).\n"
+        + ("Japanese: speech is often without a subject and very polite; say it the way an Uzbek would say it "
+           "(keep -san/-kun names as names, e.g. Tanaka-san -> Tanaka), and turn Japanese interjections "
+           "(sugoi, yabai, maji, eh?) into real Uzbek reactions (zoʻr!, voy!, rostdanmi?).\n" if src_lang == "ja" else "")
+        + ("Spanish/Portuguese: watch false friends (embarazada = homilador, actual = hozirgi, "
+           "puxar = tortmoq); 'tú/você' to a friend -> 'sen', 'usted/o senhor' -> 'siz'.\n" if src_lang in ("es", "pt") else "")
+        + ("Arabic (Modern Standard or a dialect: Egyptian, Levantine, Gulf, Maghrebi): translate the meaning of dialect words. "
+           "Religious phrases stay the way Uzbeks say them: إن شاء الله -> Inshaalloh, ما شاء الله -> Mashaalloh, "
+           "الحمد لله -> Alhamdulilloh, والله -> Xudo haqqi / Vallohi, يا إلهي -> Eh Xudoyim, يا ويلي -> Voy shoʻrim. "
+           "حبيبي to a friend -> 'jigarim' / 'oshnam', not 'sevgilim'. Names stay as names in Uzbek Latin letters (Muhammad -> Muhammad).\n"
+           if src_lang == "ar" else "")
+        + ("Russian: slang and swearing get the Uzbek equivalent (блин -> jin ursin, круто -> zoʻr, "
+           "давай -> qani / boʻpti); 'ты' to a friend -> 'sen', 'вы' -> 'siz'. Names stay as names in Latin letters.\n"
+           if src_lang == "ru" else "")
+        + f"Style: {tone}.\n"
         "Rules:\n"
         "- Translate the MEANING, never word by word. Idioms, slang, jokes and set phrases get the Uzbek expression a native "
         "speaker would really say (e.g. 'break a leg' -> 'omad!', 'piece of cake' -> 'juda oson', 'that's cool' -> 'zoʻr-ku').\n"
         "- Make it sound like real speech in a real dialogue: natural word order, natural particles (-da, -ku, -chi, axir, mana), "
         "contractions people actually use. No bookish words (no 'tomonidan', 'amalga oshirmoq', 'mazkur', 'ushbu', 'vafot etdi' "
         "unless the style is formal).\n"
+        "- Exclamations and swearing get the Uzbek reaction a native says, never a literal or a polite one: "
+        "'oh my god' -> 'Eh Xudoyim!', 'damn'/'shit'/'damn it' -> 'Jin ursin!', 'what the hell' -> 'Bu nima balo?', "
+        "'wow' -> 'Voy-boʻ!', 'oh no' -> 'Voy, yoʻq!', 'thank god' -> 'Xudoga shukur'. Uzbek words already in a line "
+        "(Eh Xudoyim, Jin ursin, Voy-boʻ, la'nati, rasvo boʻldim, tamom boʻldi…) stay as they are. "
+        "'fucking' + noun -> 'la'nati'; 'I'm fucked / I fucked up' -> 'rasvo boʻldim' (we -> 'rasvo boʻldik'); "
+        "'it's / everything is fucked up' -> 'tamom boʻldi'; 'son of a bitch' -> 'Padaringga la'nat'; 'bitch' -> 'la'nati'.\n"
+        "- 'claim' meaning to say or insist is '… deb da'vo qilmoq' or '… deydi', never 'olmoq'; "
+        "only 'claim a prize/reward/title' is 'olmoq'.\n"
         "- Keep names of people, brands, shops, games, channels as names: write them as they sound in Uzbek Latin "
         "(McDonald's -> Makdonalds, Game Store -> Geym Stor, Michael -> Maykl). Never translate a name.\n"
         "- Write numbers and dates the Uzbek way (29-sentyabr, 1990-yillarda).\n"
@@ -435,7 +460,7 @@ IDIOMS = [
  ("you guys", "you all"), ("hey guys", "hello friends"), ("what's going on", "what is happening"),
  ("let's go", "let us go"), ("here we go", "let us start"), ("there you go", "here it is"),
  ("i'm good", "I am fine"), ("not bad", "quite good"), ("pretty good", "quite good"),
- ("oh my god", "oh wow"), ("oh my gosh", "oh wow"), ("what the heck", "what is this"), ("holy cow", "wow"),
+ 
  ("smash that like button", "press the like button"), ("hit the like button", "press the like button"),
  ("hit subscribe", "subscribe"), ("hit the bell", "press the bell"),
  # idioms with fixed form
@@ -545,9 +570,9 @@ IDIOMS_MORE = [
  ("buckle up", "get ready"), ("sit back and relax", "relax and watch"), ("let me know in the comments", "write to me in the comments"),
  ("what's good", "how are you"), ("that's a wrap", "it is finished"), ("hit that bell icon", "press the bell"),
  # everyday
- ("it's a deal", "agreed"), ("oh well", "it cannot be helped"), ("fair enough", "that is reasonable"),
+ ("it's a deal", "agreed"), ("fair enough", "that is reasonable"),
  ("good for you", "I am happy for you"), ("get a grip", "control yourself"), ("get real", "be realistic"),
- ("go for it", "do it"), ("hang tight", "wait"), ("holy moly", "wow"), ("holy smoke", "wow"), ("no kidding", "really"),
+ ("go for it", "do it"), ("hang tight", "wait"), ("no kidding", "really"),
  ("tell me about it", "I completely agree"), ("no offense", "do not be offended"),
  ("just kidding", "I am joking"), ("i'm kidding", "I am joking"), ("you can say that again", "I completely agree"),
  ("you name it", "anything"), ("your guess is as good as mine", "I do not know either"), ("heads up", "attention"),
@@ -893,7 +918,384 @@ def _idiom_key(en):
     return max(w, key=len) if w else ""
 IDIOM_KEYS = [_idiom_key(en) for _, en, _ in IDIOM_RE]
 
+# ---------------------------------------------------------------- idioms of other languages (ru, es, pt, ja)
+# Each idiom becomes its plain meaning in the same language, so both the AI and Google translate the MEANING.
+# Exclamations and swearing become the Uzbek reaction straight away (like the English ones).
+# Patterns are regular expressions; \1 in a meaning repeats the matched ending.
+FOREIGN_IDIOMS = {
+"ar": [
+ (r"على راسي|على رأسي|على عيني وراسي|على عيني", "بكل سرور"), (r"في المشمش|بالمشمش|لما يشيب الغراب", "أبدا"),
+ (r"يا ريت", "أتمنى"), (r"معلش|معليش", "لا بأس"), (r"ولا يهمك", "لا تقلق"), (r"مش مشكلة|مو مشكلة", "لا مشكلة"),
+ (r"على كيفك", "كما تريد"), (r"زي الفل", "ممتاز"), (r"يا حرام", "مسكين"), (r"خفيف الدم|دمه خفيف|دمها خفيف", "مضحك ولطيف"),
+ (r"ثقيل الدم|دمه ثقيل|دمه تقيل|دمها تقيل", "مزعج جدا"), (r"على أحر من الجمر", "ينتظر بشوق شديد"),
+ (r"كلام فاضي", "كلام بلا معنى"), (r"يضحك على الذقون", "يخدع الناس"), (r"بيضحك علي|يضحك علي", "يخدعني"),
+ (r"قلبه أبيض|قلبه ابيض", "طيب القلب"), (r"إيده طويلة|يده طويلة", "يسرق"), (r"عينه فارغة", "طماع"),
+ (r"راسه ناشف|رأسه يابس|راسه يابس", "عنيد"), (r"ضرب عصفورين بحجر واحد|عصفورين بحجر", "حقق هدفين في وقت واحد"),
+ (r"في غمضة عين|في لمح البصر|في رمشة عين", "بسرعة كبيرة"), (r"بين ليلة وضحاها", "بسرعة كبيرة"),
+ (r"على قدم وساق", "بنشاط كبير"), (r"يصطاد في الماء العكر", "يستغل المشاكل"),
+ (r"القشة التي قصمت ظهر البعير", "المشكلة الأخيرة التي أفقدت الصبر"), (r"سبق السيف العذل", "فات الأوان"),
+ (r"رجع بخفي حنين|عاد بخفي حنين", "عاد بلا نتيجة"), (r"حبر على ورق", "بلا تنفيذ"),
+ (r"زي القط والفار|مثل القط والفأر|مثل الكلب والقط", "يتشاجران دائما"), (r"سمن على عسل", "على وفاق تام"),
+ (r"ما تاخدش في بالك|لا تاخذ في بالك", "لا تهتم"), (r"خليها على الله", "نترك الأمر لله"),
+ (r"يا جماعة|يا شباب|يا جماعه", "يا أصدقاء"), (r"إيش|ايش|شو", "ماذا"), (r"ليش|ليه", "لماذا"), (r"وين|فين", "أين"),
+ (r"هلق|هلأ|دلوقتي|دلوقت|الحين|هسه", "الآن"), (r"كتير|واجد|وايد|ياسر", "كثيرا"), (r"كويس|منيح|زين", "جيد"),
+ (r"عايز|عاوز|بدي|ابغى|أبغى|ودي", "أريد"), (r"بدك|تبغى|عايزه|عاوزه", "تريد"), (r"مش|مو|موب", "ليس"),
+ (r"إزيك|ازيك|كيفك|شلونك|شخبارك", "كيف حالك"), (r"حبيبي|حبيبتي", "عزيزي"), (r"يا عم", "يا صديقي"),
+ (r"فلوس|مصاري|بيزات", "مال"), (r"عربية", "سيارة"), (r"زعلان", "حزين وغاضب"), (r"مبسوط|فرحان", "سعيد"),
+ (r"تعبان", "متعب"), (r"جوعان", "جائع"), (r"بردان", "أشعر بالبرد"), (r"زهقت|طفشت|مليت", "مللت"),
+ (r"على الفاضي|عالفاضي", "بلا فائدة"), (r"من زمان", "منذ وقت طويل"), (r"مش فاهم|مو فاهم", "لا أفهم"),
+ (r"على طول", "مباشرة"), (r"بالظبط|بالضبط", "تماما"), (r"خلاص كده", "انتهى الأمر"),
+ (r"يا عيني عليك", "أحسنت"), (r"تسلم إيدك|تسلم ايدك|تسلم يدك", "شكرا جزيلا"), (r"يعطيك العافية", "شكرا على جهدك"),
+ (r"الله يعطيك العافية", "شكرا على جهدك"), (r"نورت", "أهلا بك"), (r"مبروك", "تهانينا"), (r"ألف مبروك|الف مبروك", "تهانينا"),
+ (r"صباح الفل|صباح الورد", "صباح الخير"), (r"على راحتك", "كما تريد"), (r"وجع راس|صداع راس", "مشكلة مزعجة"),
+],
+"ru": [
+ (r"проще простого", "очень легко"), (r"раз плюнуть", "очень легко"), (r"проще пареной репы", "очень легко"),
+ (r"как два пальца об асфальт", "очень легко"), (r"веша(\w*) лапшу на уши", r"обманыва\1"),
+ (r"мороч(\w*) голову", "запутывает"), (r"водить за нос", "обманывать"), (r"вод\w* за нос", "обманывает"),
+ (r"бить баклуши", "бездельничать"), (r"валять дурака", "бездельничать"), (r"валяет дурака", "бездельничает"),
+ (r"сид\w* сложа руки", "ничего не делает"), (r"палец о палец не удари\w*", "ничего не сделал"),
+ (r"пальцем не пошевели\w*", "ничего не сделал"), (r"когда рак на горе свистнет", "никогда"),
+ (r"после дождичка в четверг", "никогда"), (r"ни пуха,? ни пера", "удачи"),
+ (r"до лампочки", "всё равно"), (r"по барабану", "всё равно"), (r"пофиг", "всё равно"), (r"фиг с ним", "ладно, неважно"),
+ (r"не в своей тарелке", "неловко"), (r"руки не доходят", "нет времени"), (r"руки чешутся", "очень хочется"),
+ (r"душа в душу", "очень дружно"), (r"как кошка с собакой", "постоянно ссорятся"),
+ (r"водой не разольёшь", "очень близкие друзья"), (r"водой не разольешь", "очень близкие друзья"),
+ (r"кот наплакал", "очень мало"), (r"капля в море", "очень мало"), (r"куры не клюют", "очень много"),
+ (r"пруд пруди", "очень много"), (r"как сельдей в бочке", "очень тесно"), (r"яблоку негде упасть", "очень много людей"),
+ (r"на краю света", "очень далеко"), (r"у ч[её]рта на куличках", "очень далеко"), (r"рукой подать", "очень близко"),
+ (r"в двух шагах", "очень близко"), (r"сломя голову", "очень быстро"), (r"со всех ног", "очень быстро"),
+ (r"в мгновение ока", "мгновенно"), (r"ни свет ни заря", "очень рано"),
+ (r"бросать слова на ветер", "давать пустые обещания"), (r"слова на ветер", "пустые слова"),
+ (r"держ\w* язык за зубами", "молчи"), (r"язык без костей", "очень болтливый"), (r"вылетело из головы", "я забыл"),
+ (r"крыша поехала", "сошёл с ума"), (r"не все дома", "немного странный"), (r"клевать носом", "засыпать"),
+ (r"клюёт носом", "засыпает"), (r"спать без задних ног", "крепко спать"), (r"золотые руки", "очень умелый"),
+ (r"медвежья услуга", "помощь, которая навредила"), (r"бред сивой кобылы", "полная чушь"),
+ (r"игра не стоит свеч", "это того не стоит"), (r"овчинка выделки не стоит", "это того не стоит"),
+ (r"лезть в бутылку", "злиться"), (r"вы(шел|шла|йти|хожу|ходит) из себя", "разозлился"),
+ (r"выв(ёл|ела|одит|ести) из себя", "разозлил"), (r"действ\w* на нервы", "раздражает"),
+ (r"на седьмом небе( от счастья)?", "очень счастлив"), (r"с иголочки", "совсем новый"), (r"с пылу,? с жару", "горячий и свежий"),
+ (r"как с гуся вода", "ему всё равно"), (r"спустя рукава", "небрежно"), (r"тяп-ляп", "небрежно"), (r"на скорую руку", "быстро"),
+ (r"заруби(ть)? себе на носу", "запомни навсегда"), (r"не в бровь,? а в глаз", "очень точно"), (r"попа(л|ла|сть) в точку", "угадал точно"),
+ (r"гол как сокол", "очень бедный"), (r"влет\w* в копеечку", "стоило очень дорого"), (r"за копейки", "очень дёшево"),
+ (r"ни в зуб ногой", "ничего не знает"), (r"ни бум-бум", "ничего не понимаю"), (r"китайская грамота", "совсем непонятно"),
+ (r"через пень[- ]колоду", "плохо и медленно"), (r"ни рыба,? ни мясо", "ничего особенного"), (r"ни то,? ни с[её]", "ничего особенного"),
+ (r"была не была", "рискну"), (r"была ни была", "рискну"), (r"где наша не пропадала", "рискнём"), (r"с меня хватит", "я устал от этого"),
+ (r"сколько лет,? сколько зим", "давно не виделись"), (r"сто лет не виделись", "давно не виделись"),
+ (r"не парься", "не переживай"), (r"не парьтесь", "не переживайте"), (r"не грузи", "не усложняй"), (r"забей", "не обращай внимания"),
+ (r"прикинь", "представь"), (r"тащусь", "мне очень нравится"), (r"кайфово", "очень приятно"), (r"кайф", "удовольствие"),
+ (r"обломался", "не получилось"), (r"облом", "неудача"), (r"чувак", "друг"), (r"братан", "брат"), (r"бабки", "деньги"),
+ (r"тачк(а|у|и|е|ой)", r"машин\1"), (r"прикольно", "интересно и смешно"), (r"прикол", "шутка"), (r"жесть", "ужас"),
+ (r"отстой", "очень плохо"), (r"фигня", "ерунда"), (r"херня", "ерунда"), (r"хрень", "ерунда"), (r"ништяк", "отлично"),
+ (r"зашибись", "отлично"), (r"кл[её]во", "здорово"), (r"круто", "отлично"), (r"сорян", "извини"),
+ (r"ну ты даёшь", "вот это да"), (r"в шоке", "очень удивлён"), (r"держи карман шире", "не надейся"),
+ (r"бабушка надвое сказала", "неизвестно"), (r"мели,? Емеля,? твоя неделя", "говори что хочешь, не верю"),
+ (r"без царя в голове", "глупый"), (r"семь пятниц на неделе", "часто меняет решения"), (r"с луны свалился", "ничего не знает"),
+ (r"тянуть кота за хвост", "медлить"), (r"не тяни кота за хвост", "не медли"), (r"играть с огнём", "рисковать"),
+ (r"на всю катушку", "по полной"), (r"как по маслу", "очень гладко"), (r"всё пошло как по маслу", "всё прошло очень гладко"),
+],
+"es": [
+ (r"(es )?pan comido", "es muy fácil"), (r"coser y cantar", "muy fácil"), (r"(estar|estoy|está|estás) en las nubes", r"\1 distraído"),
+ (r"(estar|estoy|está|estás) en la luna", r"\1 distraído"), (r"me (estás )?tomando el pelo", "me estás engañando"),
+ (r"me tomas el pelo", "me engañas"), (r"tomar el pelo", "engañar en broma"),
+ (r"no tiene pelos en la lengua", "habla muy directamente"), (r"no tener pelos en la lengua", "hablar muy directamente"),
+ (r"meter la pata", "cometer un error"), (r"metí la pata", "cometí un error"), (r"metiste la pata", "cometiste un error"),
+ (r"metió la pata", "cometió un error"), (r"costar un ojo de la cara", "ser muy caro"), (r"cuesta un ojo de la cara", "es muy caro"),
+ (r"costó un ojo de la cara", "fue muy caro"), (r"(estoy|estar|está) hech[oa] polvo", r"\1 muy cansado"),
+ (r"ponerse las pilas", "esforzarse"), (r"ponte las pilas", "esfuérzate"), (r"me puse las pilas", "me esforcé"),
+ (r"echar una mano", "ayudar"), (r"échame una mano", "ayúdame"), (r"te echo una mano", "te ayudo"),
+ (r"en un abrir y cerrar de ojos", "muy rápido"), (r"cuando las ranas críen pelo", "nunca"),
+ (r"ni de broma", "de ninguna manera"), (r"ni loco", "de ninguna manera"), (r"ni hablar", "de ninguna manera"),
+ (r"no pasa nada", "no hay problema"), (r"me da igual", "no me importa"), (r"me importa un (pepino|bledo|comino|pimiento)", "no me importa nada"),
+ (r"me vale madres", "no me importa nada"), (r"(estar|estoy|está) de mala leche", r"\1 de mal humor"),
+ (r"(estar|estoy|está|estás) como una cabra", r"\1 loco"), (r"se le fue la olla", "se volvió loco"), (r"se me fue la olla", "perdí el control"),
+ (r"dar en el clavo", "acertar"), (r"diste en el clavo", "acertaste"), (r"dio en el clavo", "acertó"),
+ (r"dar la lata", "molestar"), (r"no me des la lata", "no me molestes"), (r"habla(r|s)? por los codos", r"habla\1 mucho"),
+ (r"tirar la toalla", "rendirse"), (r"no tires la toalla", "no te rindas"), (r"tiré la toalla", "me rendí"),
+ (r"buscarle tres pies al gato", "complicar las cosas"), (r"matar dos pájaros de un tiro", "hacer dos cosas a la vez"),
+ (r"no hay mal que por bien no venga", "todo pasa por algo"), (r"(estar|estoy|está) en (mi|su) salsa", r"\1 muy cómodo"),
+ (r"(ser|son|somos) uña y carne", r"\1 muy amigos"), (r"como perro y gato", "peleando siempre"),
+ (r"rojo como un tomate", "muy avergonzado"), (r"(estar|estoy|está) a dos velas", r"\1 sin dinero"),
+ (r"(estar|estoy|está) sin blanca", r"\1 sin dinero"), (r"me quedé de piedra", "me sorprendí mucho"),
+ (r"estoy flipando", "estoy muy sorprendido"), (r"flipé", "me sorprendí mucho"), (r"mola mucho", "es muy genial"), (r"mola", "es genial"),
+ (r"qué guay", "qué genial"), (r"guay", "genial"), (r"chévere", "genial"), (r"bacán", "genial"), (r"qué padre", "qué genial"),
+ (r"chido", "genial"), (r"qué onda", "qué tal"), (r"güey", "amigo"), (r"wey", "amigo"), (r"parce", "amigo"),
+ (r"a lo hecho,? pecho", "hay que aceptar las consecuencias"), (r"en boca cerrada no entran moscas", "es mejor callarse"),
+ (r"ojos que no ven,? corazón que no siente", "lo que no sabes no te duele"),
+ (r"(estar|estoy|está) hasta las narices", r"\1 harto"), (r"(estar|estoy|está) hasta el gorro", r"\1 harto"),
+ (r"la gota que colmó el vaso", "el último problema que hizo perder la paciencia"), (r"hacer la vista gorda", "fingir no ver"),
+ (r"hizo la vista gorda", "fingió no ver"), (r"no doy pie con bola", "hago todo mal"), (r"no dar pie con bola", "hacer todo mal"),
+ (r"lo pasamos bomba", "nos divertimos mucho"), (r"pasarlo bomba", "divertirse mucho"), (r"de puta madre", "excelente"),
+ (r"a toda leche", "muy rápido"), (r"a toda prisa", "muy rápido"), (r"estar en el horno", "estar en problemas"),
+ (r"más claro que el agua", "muy claro"), (r"llueve a cántaros", "llueve mucho"), (r"llover a cántaros", "llover mucho"),
+ (r"tener mala pata", "tener mala suerte"), (r"qué mala pata", "qué mala suerte"), (r"estar en las últimas", "estar casi acabado"),
+ (r"no tener ni idea", "no saber nada"), (r"ni idea", "no sé"), (r"irse por las ramas", "no hablar del tema"),
+ (r"no te vayas por las ramas", "habla del tema"), (r"poner los cuernos", "engañar a la pareja"),
+ (r"dar calabazas", "rechazar"), (r"me dio calabazas", "me rechazó"), (r"tener enchufe", "tener contactos"),
+ (r"ser un pez gordo", "ser una persona importante"), (r"pez gordo", "persona importante"), (r"estar frito", "estar muy cansado"),
+],
+"pt": [
+ (r"é moleza", "é muito fácil"), (r"moleza", "muito fácil"), (r"mamão com açúcar", "muito fácil"), (r"tirar de letra", "fazer facilmente"),
+ (r"tirei de letra", "fiz facilmente"), (r"pagar o pato", "levar a culpa"), (r"paguei o pato", "levei a culpa"),
+ (r"enfiar o pé na jaca", "exagerar"), (r"enfiei o pé na jaca", "exagerei"), (r"pisar na bola", "cometer um erro"),
+ (r"pisei na bola", "cometi um erro"), (r"pisou na bola", "cometeu um erro"), (r"custar os olhos da cara", "ser muito caro"),
+ (r"custa os olhos da cara", "é muito caro"), (r"custou os olhos da cara", "foi muito caro"), (r"custa uma nota", "é muito caro"),
+ (r"(estar|estou|está|tô|tá) com a pulga atrás da orelha", r"\1 desconfiado"), (r"pão[- ]duro", "avarento"),
+ (r"encher linguiça", "falar sem dizer nada"), (r"chutar o balde", "desistir de tudo"), (r"chutei o balde", "desisti de tudo"),
+ (r"ficar de braços cruzados", "não fazer nada"), (r"quando as galinhas tiverem dentes", "nunca"),
+ (r"nem pensar", "de jeito nenhum"), (r"nem a pau", "de jeito nenhum"), (r"nem morto", "de jeito nenhum"), (r"tanto faz", "não importa"),
+ (r"(não )?(tô|estou) nem aí", "não me importa"), (r"caiu a ficha", "entendi de repente"), (r"a ficha caiu", "entendi de repente"),
+ (r"cair a ficha", "entender de repente"), (r"dar um jeitinho", "resolver de algum modo"), (r"dar um jeito", "resolver"),
+ (r"dá um jeito", "resolve"), (r"ficar de olho", "vigiar"), (r"fica de olho", "vigia"),
+ (r"(tô|estou) morto de cansaço", "estou muito cansado"), (r"(tô|estou) morto de fome", "estou com muita fome"),
+ (r"morrendo de fome", "com muita fome"), (r"morrendo de rir", "rindo muito"), (r"morri de rir", "ri muito"),
+ (r"(ser|são|somos) unha e carne", r"\1 muito amigos"), (r"como cão e gato", "brigando sempre"),
+ (r"matar dois coelhos com uma cajadada só", "fazer duas coisas de uma vez"), (r"num piscar de olhos", "muito rápido"),
+ (r"rapidinho", "muito rápido"), (r"que legal", "que ótimo"), (r"legal", "ótimo"), (r"que massa", "que ótimo"), (r"muito massa", "muito bom"),
+ (r"show de bola", "excelente"), (r"da hora", "muito bom"), (r"irado", "incrível"), (r"tudo beleza", "tudo bem"), (r"valeu", "obrigado"),
+ (r"galera", "pessoal"), (r"grana", "dinheiro"), (r"bagulho", "coisa"), (r"treta", "briga"), (r"zoar", "brincar"), (r"zoando", "brincando"),
+ (r"pra caramba", "muito"), (r"pra caralho", "muito"), (r"pra cacete", "muito"), (r"pra caramba", "muito"),
+ (r"tô", "estou"), (r"cê", "você"), (r"pra", "para"),
+ (r"dar com a língua nos dentes", "contar um segredo"), (r"deu com a língua nos dentes", "contou um segredo"),
+ (r"bater as botas", "morrer"), (r"bateu as botas", "morreu"), (r"chover no molhado", "dizer o óbvio"),
+ (r"cara de pau", "sem vergonha"), (r"engolir sapos", "aguentar coisas desagradáveis"), (r"fazer vista grossa", "fingir não ver"),
+ (r"ir com a cara", "gostar"), (r"não vou com a cara dele", "não gosto dele"), (r"pegar no pé", "incomodar"), (r"para de pegar no meu pé", "para de me incomodar"),
+ (r"quebrar o galho", "ajudar"), (r"quebra um galho", "ajuda"), (r"santo de casa não faz milagre", "ninguém valoriza quem está perto"),
+ (r"dar um bolo", "não aparecer"), (r"me deu um bolo", "não apareceu"), (r"estar na lua", "estar distraído"),
+ (r"enrolar", "enganar"), (r"me enrolou", "me enganou"), (r"tirar onda", "se exibir"), (r"tá tirando onda", "está se exibindo"),
+ (r"mão de vaca", "avarento"), (r"ter o rei na barriga", "ser arrogante"), (r"tem o rei na barriga", "é arrogante"),
+],
+"ja": [
+ ("猫の手も借りたいほど", "とても"), ("猫の手も借りたい", "とても忙しい"), ("猿も木から落ちる", "名人でも失敗することがある"), ("七転び八起き", "何度失敗しても諦めない"),
+ ("一石二鳥", "一度に二つの得"), ("朝飯前", "とても簡単"), ("お茶の子さいさい", "とても簡単"), ("楽勝", "とても簡単"),
+ ("腹が立った", "怒った"), ("腹が立つ", "怒っている"), ("頭にきた", "怒った"), ("頭にくる", "怒っている"), ("キレた", "怒った"),
+ ("ムカつく", "腹が立つ"), ("顔が広い", "知り合いが多い"), ("口が堅い", "秘密を守る"), ("口が軽い", "秘密を守れない"),
+ ("目がない", "大好きだ"), ("手が離せない", "今とても忙しい"), ("気が利く", "よく気がつく"), ("マジで", "本当に"), ("マジ？", "本当？"),
+ ("めっちゃ", "とても"), ("すげー", "すごい"), ("すげえ", "すごい"), ("ウケる", "面白い"), ("ダサい", "かっこ悪い"),
+ ("イケメン", "ハンサムな男"), ("ドタキャン", "直前のキャンセル"), ("ググる", "グーグルで調べる"), ("ガチで", "本当に"),
+ ("猫に小判", "価値がわからない人には無駄"), ("豚に真珠", "価値がわからない人には無駄"), ("花より団子", "見た目より実用"),
+ ("出る杭は打たれる", "目立つ人は批判される"), ("急がば回れ", "急ぐときこそ慎重に"), ("知らぬが仏", "知らない方が幸せ"),
+ ("石の上にも三年", "我慢すれば成功する"), ("塵も積もれば山となる", "小さなことも積み重なると大きくなる"),
+ ("井の中の蛙", "世界を知らない人"), ("言わぬが花", "言わない方がいい"), ("百聞は一見に如かず", "自分の目で見る方がいい"),
+ ("時は金なり", "時間は大切だ"), ("口は災いの元", "話しすぎると問題になる"), ("雨降って地固まる", "問題の後はもっと良くなる"),
+ ("棚からぼたもち", "思いがけない幸運"), ("骨折り損のくたびれ儲け", "努力が無駄になった"), ("馬の耳に念仏", "言っても無駄"),
+ ("鬼に金棒", "さらに強くなる"), ("後の祭り", "もう遅い"), ("目から鱗が落ちた", "急に理解した"), ("目から鱗", "急に理解した"),
+ ("腕が鳴る", "やりたくてたまらない"), ("手を焼いている", "困っている"), ("手を焼く", "困る"), ("足を引っ張る", "邪魔をする"),
+ ("足を洗う", "やめる"), ("首になった", "解雇された"), ("クビになった", "解雇された"), ("耳が痛い", "聞くのがつらい"),
+ ("鼻が高い", "誇らしい"), ("頭が固い", "考え方が柔軟でない"), ("気が短い", "すぐ怒る"), ("気が重い", "憂うつだ"),
+ ("胸がいっぱい", "とても感動している"), ("油を売る", "仕事をさぼる"), ("猫をかぶる", "本性を隠す"), ("さばを読む", "数をごまかす"),
+ ("ごまをする", "お世辞を言う"), ("顔から火が出る", "とても恥ずかしい"), ("開いた口が塞がらない", "とても驚いてあきれた"),
+ ("お腹ペコペコ", "とてもお腹がすいた"), ("腹ペコ", "とてもお腹がすいた"), ("ヘトヘト", "とても疲れた"), ("くたくた", "とても疲れた"),
+],
+}
+
+FOREIGN_EXCLAIMS = {
+"ar": [
+ (r"يا ابن الكلب|ابن الكلب|ابن الحرام|يا ابن الحرام|ابن الكلبة|ولاد الكلب", "Padaringga la'nat"), (r"يا كلبة|كلبة", "la'nati"),
+ (r"إن شاء الله|ان شاء الله|إنشاء الله|انشاء الله|انشالله|إنشالله", "Inshaalloh"), (r"ما شاء الله|ماشاء الله|ماشالله", "Mashaalloh"),
+ (r"الحمد لله|الحمدلله|الحمد الله", "Alhamdulilloh"), (r"سبحان الله", "Subhonalloh"), (r"أستغفر الله|استغفر الله", "Astagʻfirulloh"),
+ (r"بسم الله", "Bismilloh"), (r"الله أكبر|الله اكبر", "Allohu akbar"), (r"لا حول ولا قوة إلا بالله|لا حول ولا قوة الا بالله", "La havla vala quvvata illa billah"),
+ (r"يا إلهي|يا الهي|يا ربي|يا رب", "Eh Xudoyim"), (r"والله العظيم|والله", "Xudo haqqi"),
+ (r"يا ويلي|يا لهوي|يا خراشي|يا مصيبتي", "Voy shoʻrim"), (r"يا للهول|يا نهار أبيض|يا نهار اسود|يا نهار أسود", "Voy-boʻ"),
+ (r"يا سلام|واو", "Voy-boʻ"), (r"تبا لك|تبا|اللعنة عليه|اللعنة", "Jin ursin"), (r"ماذا بحق الجحيم|إيه ده بقى|شو هاد", "Bu nima balo"),
+ (r"أنا انتهيت|انا انتهيت|راحت علي|راحت عليا|ضعت|أنا خربانة|انا خربان", "rasvo boʻldim"),
+ (r"احنا انتهينا|نحن انتهينا|راحت علينا|ضعنا", "rasvo boʻldik"),
+ (r"خربت|انتهى الأمر|باظت|باظ كل حاجة|خربت الدنيا", "tamom boʻldi"),
+ (r"اللعين|الملعون|اللعينة|الملعونة|الزفت|المعفن", "la'nati"),
+],
+"ru": [
+ (r"сукин сын|сукины дети|сукин ты сын|ублюдок", "Padaringga la'nat"),
+ (r"боже мой|о боже|господи боже|господи", "Eh Xudoyim"), (r"слава богу", "Xudoga shukur"), (r"ради бога", "Xudo haqqi"),
+ (r"ч[её]рт возьми|ч[её]рт побери", "Jin ursin"), (r"какого ч[её]рта|какого хрена", "Nima balo"),
+ (r"охренеть|офигеть|обалдеть|ни фига себе|ничего себе|вот это да", "Voy-boʻ"),
+ (r"мне конец|мне хана|мне крышка|я пропал|я попал", "rasvo boʻldim"), (r"нам конец|нам хана|нам крышка|мы пропали|мы попали", "rasvo boʻldik"),
+ (r"тебе конец|тебе хана", "rasvo boʻlding"), (r"всё пропало|все пропало|капец|пипец|п[иі]здец", "tamom boʻldi"),
+ (r"(?:ч[её]ртов|гр[её]баный|долбаный|сраный|ебучий|проклятый)\w*", "la'nati"),
+],
+"es": [
+ (r"hijo de (puta|perra)|hijos de (puta|perra)|hijueputa|hijoputa", "Padaringga la'nat"), (r"perra|zorra", "la'nati"),
+ (r"ay,? dios mío|dios mío|madre mía|ay,? madre", "Eh Xudoyim"), (r"gracias a dios", "Xudoga shukur"), (r"por dios", "Xudo haqqi"),
+ (r"maldita sea|me cago en (todo|la leche|diez)", "Jin ursin"), (r"qué demonios|qué diablos|qué carajo|qué coño", "Nima balo"),
+ (r"no mames|no manches", "Voy-boʻ, rostdanmi"),
+ (r"estoy (jodid[oa]|perdid[oa]|frit[oa])", "rasvo boʻldim"), (r"estamos (jodidos|perdidos|fritos)", "rasvo boʻldik"),
+ (r"la cagué", "rasvo qildim"), (r"la cagaste", "rasvo qilding"), (r"la cagó", "rasvo qildi"),
+ (r"(todo )?(está|se) jodi(do|ó)( todo)?", "tamom boʻldi"),
+ (r"(?:pinche|put[oa] de|maldit[oa]|jodid[oa])(?=\s+\w)", "la'nati"),
+],
+"pt": [
+ (r"filho da puta|filhos da puta|filho de uma puta|fdp", "Padaringga la'nat"), (r"vadia|cadela", "la'nati"),
+ (r"ai,? meu deus|meu deus do céu|meu deus|nossa senhora", "Eh Xudoyim"), (r"graças a deus", "Xudoga shukur"),
+ (r"pelo amor de deus", "Xudo haqqi"), (r"puta merda|puta que pariu", "Voy, jin ursin"),
+ (r"que porra é essa|que merda é essa|que diabos", "Nima balo"),
+ (r"(tô|estou) (ferrad[oa]|fodid[oa]|lascad[oa]|perdid[oa])", "rasvo boʻldim"), (r"estamos (ferrados|fodidos|lascados|perdidos)", "rasvo boʻldik"),
+ (r"deu merda|fodeu|ferrou|já era", "tamom boʻldi"),
+ (r"(?:maldit[oa]|porra de|merda de|droga de)(?=\s+\w)", "la'nati"),
+],
+"ja": [
+ ("この野郎", "Padaringga la'nat"), ("クソ野郎", "Padaringga la'nat"), ("くそ野郎", "Padaringga la'nat"), ("ビッチ", "la'nati"),
+ ("なんてこった", "Eh Xudoyim"), ("なんてことだ", "Eh Xudoyim"), ("ちくしょう", "Jin ursin"), ("チクショウ", "Jin ursin"), ("畜生", "Jin ursin"),
+ ("くそっ", "Jin ursin"), ("クソッ", "Jin ursin"), ("俺はもう終わりだ", "rasvo boʻldim"), ("私はもう終わりだ", "rasvo boʻldim"),
+ ("もう終わりだ", "tamom boʻldi"),
+],
+}
+
+# words that are an exclamation only when they stand alone ("Блин, ..." but not "съел блин")
+FOREIGN_ALONE = {
+"ar": [(r"خلاص", "Boʻldi"), (r"طيب|ماشي|تمام|اوكي|أوكي", "Xoʻp"), (r"يلا|يالا|يللا", "Qani, ketdik"), (r"آخ|آي|أي أي", "Voy-voy"),
+       (r"آه|ياه", "Voy"), (r"أف|اف|أوف", "Uff"), (r"برافو|عاش", "Barakalla"), (r"زفت", "Jin ursin")],
+"ru": [(r"сука", "La'nati"), (r"блин|ч[её]рт|блядь|блять|бля|ёпт|ёлки[- ]палки|елки[- ]палки", "Jin ursin"), (r"ого|вау|ух ты", "Voy-boʻ"),
+       (r"ой", "Voy"), (r"ай", "Voy-voy"), (r"ура", "Ura"), (r"уф", "Uff"), (r"класс", "Zoʻr")],
+"es": [(r"joder|mierda|coño|carajo|hostia|chingado|chingada", "Jin ursin"), (r"guau|wow|órale|caray|caramba", "Voy-boʻ"),
+       (r"ay", "Voy"), (r"uf", "Uff"), (r"genial", "Zoʻr")],
+"pt": [(r"merda|porra|droga|caralho|cacete", "Jin ursin"), (r"nossa|caramba|caraca|uau|eita", "Voy-boʻ"), (r"ai", "Voy"),
+       (r"ufa", "Uff"), (r"oba|eba", "Ura")],
+"ja": [("しまった", "Voy, jin ursin"), ("くそ", "Jin ursin"), ("クソ", "Jin ursin"), ("やった", "Ura"), ("うわー", "Voy-boʻ"),
+       ("うわっ", "Voy-boʻ"), ("すごい", "Zoʻr"), ("痛っ", "Voy-voy"), ("いたっ", "Voy-voy"), ("よかった", "Xayriyat"), ("マジか", "Rostdanmi"),
+       ("やばい", "Voy-boʻ"), ("ヤバい", "Voy-boʻ")],
+}
+
+def _fcase(src, out):
+    return out[:1].upper() + out[1:] if src[:1].isupper() and out[:1].islower() else out
+
+def _foreign_compile():
+    comp = {}
+    for lang in FOREIGN_IDIOMS:
+        rows = []
+        ja = lang == "ja"
+        for group in (FOREIGN_EXCLAIMS.get(lang, []), FOREIGN_IDIOMS[lang]):
+            pre = "(?:[وف])?" if lang == "ar" and group is FOREIGN_EXCLAIMS.get(lang) else ""   # Arabic "and"/"so" joined to the word
+            for pat, plain in sorted(group, key=lambda x: -len(x[0])):
+                rx = re.compile(re.escape(pat) if ja else r"(?<![\w])" + pre + "(?:" + pat + r")(?![\w])", 0 if ja else re.I)
+                rows.append((rx, plain))
+        alone = []
+        for pat, plain in FOREIGN_ALONE.get(lang, []):
+            p = re.escape(pat) if ja else "(?:" + pat + ")"
+            stop = r"[、。！？!?…\s]" if ja else r"[,!.?…¡¿،؟؛]\s*"
+            end = r"(?=\s*(?:[、。！？!?,.…ー]|$))" if ja else r"(?=\s*(?:[,!.?…،؟؛]|$))"
+            alone.append((re.compile(r"(^|" + stop + r")(" + p + r")" + end, 0 if ja else re.I), plain))
+        comp[lang] = (rows, alone)
+    return comp
+_FOREIGN_RE = _foreign_compile()
+
+def foreign_idioms(t, lang):
+    """Idioms of Russian, Spanish, Portuguese and Japanese -> their plain meaning; swearing -> the Uzbek reaction."""
+    lang = (lang or "").split("-")[0].lower()
+    if lang not in _FOREIGN_RE or not t:
+        return t
+    rows, alone = _FOREIGN_RE[lang]
+    for rx, plain in rows:
+        def rep(m, p=plain):
+            out = _fcase(m.group(0), m.expand(p) if "\\" in p else p)
+            before = m.string[:m.start()].rstrip()
+            if (not before or before[-1] in ".!?…。！？؟¡¿") and out[:1].islower() and out[:1].isascii():
+                out = out[:1].upper() + out[1:]          # an Uzbek word that starts a sentence
+            return out
+        t = rx.sub(rep, t)
+    for rx, plain in alone:
+        t = rx.sub(lambda m, p=plain: m.group(1) + (p if not m.group(1) or re.search(r"[.!?…。！？¡¿؟]\s*$", m.group(1)) else p[:1].lower() + p[1:]), t)
+    return t
+
+
+# ---------------------------------------------------------------- exclamations and "claim"
+EXCLAIMS = [
+ ("oh my god", "Eh Xudoyim"), ("oh my gosh", "Eh Xudoyim"), ("oh my goodness", "Voy Xudoyim"), ("omg", "Eh Xudoyim"),
+ ("good god", "Eh Xudoyim"), ("good lord", "Eh Xudoyim"), ("oh lord", "Eh Xudoyim"), ("dear god", "Eh Xudoyim"),
+ ("jesus christ", "Eh Xudoyim"), ("oh god", "Eh Xudo"), ("my god", "Xudoyim"),
+ ("thank god", "Xudoga shukur"), ("thank goodness", "Xudoga shukur"), ("for god's sake", "Xudo haqqi"),
+ ("for god sake", "Xudo haqqi"), ("god bless you", "Xudo yorlaqasin"),
+ ("god damn it", "Jin ursin"), ("goddamn it", "Jin ursin"), ("goddammit", "Jin ursin"), ("god dammit", "Jin ursin"),
+ ("damn it", "Jin ursin"), ("dammit", "Jin ursin"), ("bloody hell", "Jin ursin"), ("screw it", "Jin ursin"),
+ ("holy shit", "Voy, jin ursin"), ("oh shit", "Voy, jin ursin"), ("holy crap", "Voy, jin ursin"), ("oh crap", "Voy, jin ursin"),
+ ("oh damn", "Voy, jin ursin"), ("aw man", "Eh, jin ursin"), ("oh man", "Eh, jin ursin"),
+ ("holy cow", "Voy-boʻ"), ("holy moly", "Voy-boʻ"), ("holy smoke", "Voy-boʻ"), ("holy smokes", "Voy-boʻ"),
+ ("oh boy", "Voy-boʻ"), ("oh wow", "Voy-boʻ"), ("oh no", "Voy, yoʻq"), ("hell yeah", "Ha, albatta"),
+ ("hell no", "Yoʻq, hech qachon"), ("oh well", "Nima ham qilardik"),
+ ("son of a bitch", "Padaringga la'nat"), ("sons of bitches", "Padaringga la'nat"), ("son of a bitches", "Padaringga la'nat"),
+ ("you son of a bitch", "Padaringga la'nat"), ("motherfucker", "Padaringga la'nat"), ("motherfuckers", "Padaringga la'nat"),
+ ("you bitch", "La'nati"), ("bitches", "la'natilar"), ("bitch", "la'nati"), ("bitching", "complaining"),
+ ("life's a bitch", "Hayot la'nati"), ("bitchy", "jahldor"),
+]
+EXCLAIM_ONE = {"damn": "Jin ursin", "shit": "Jin ursin", "crap": "Jin ursin", "fuck": "Jin ursin", "jesus": "Eh Xudoyim",
+               "wow": "Voy-boʻ", "whoa": "Voy-boʻ", "oops": "Voy", "whoops": "Voy", "ouch": "Voy-voy", "ow": "Voy-voy",
+               "yikes": "Voy-bey", "phew": "Uff", "ugh": "Uff", "yay": "Ura", "hooray": "Ura", "gosh": "Voy",
+               "jeez": "Voy", "geez": "Voy"}
+_EX_RE = re.compile(r"(?<![\w'’])(" + "|".join(re.escape(e).replace(r"\ ", r"\s+").replace("'", "['’]?")
+                    for e, _ in sorted(EXCLAIMS, key=lambda x: -len(x[0]))) + r")(?![\w'’])", re.I)
+_EX_MAP = {e.replace("'", ""): u for e, u in EXCLAIMS}
+_EX1_RE = re.compile(r"(?<![\w'’])(" + "|".join(EXCLAIM_ONE) + r")(?=\s*(?:[,!.?…]|$))", re.I)
+_SWEAR_ADJ = re.compile(r"(?<![\w'’])(?:damn|damned|freaking|frickin[g']?|bloody)\s+(?=(?:good|great|bad|hard|easy|hot|cold|"
+                        r"fast|slow|big|small|cool|nice|beautiful|expensive|cheap|long|funny|crazy|right|sure|close|lucky|amazing|"
+                        r"awesome|tired|delicious|strong|smart|stupid)\b)", re.I)
+_CLAIM_SAY = re.compile(r"(?<![\w'’])claim(s|ed|ing)?(?=\s+(?:that|i|i'm|you|he|she|we|they|it's|there|this is|that's)\b)", re.I)
+_CLAIM_TO = re.compile(r"(?<![\w'’])claim(s|ed|ing)?\s+to\s+(be|have)\b", re.I)
+_WTH_RE = re.compile(r"(?<![\w'’])what\s+the\s+(?:hell|heck|fuck|f\*+k)(?![\w'’])(\s*[,!?.…]|\s*$)?", re.I)
+_CLAIM_LIVES = re.compile(r"(?<![\w'’])claim(s|ed)?\s+(?=(?:the\s+lives|(?:\d+|many|hundreds|thousands|millions)\s+(?:of\s+)?(?:lives|people))\b)", re.I)
+
+_F = r"(?:so\s+|totally\s+|completely\s+|really\s+|fully\s+|absolutely\s+)?fucked(?:\s+up)?(?![\w'’-])"
+_FUCKED_WHO = re.compile(r"(?<![\w'’])(i\s+am|i'm|i’m|im|i\s+was|i've\s+been|i’ve\s+been|i\s+got|i|"
+                         r"we\s+are|we're|we’re|we\s+were|we've\s+been|we\s+got|we|"
+                         r"you\s+are|you're|you’re|you\s+were|you\s+got|you|"
+                         r"he\s+is|he's|he\s+was|he|she\s+is|she's|she\s+was|she|they\s+are|they're|they\s+were|they|"
+                         r"it\s+is|it's|it’s|it\s+was|it|that\s+is|that's|that’s|that\s+was|that|this\s+is|this|"
+                         r"everything\s+is|everything's|everything\s+was|everything)\s+" + _F, re.I)
+_FUCKED_REST = re.compile(r"(?<![\w'’])(?:is\s+|was\s+|are\s+|were\s+|got\s+)?" + _F, re.I)
+_FUCKING = re.compile(r"(?<![\w'’])(?:fucking|fuckin['’]?|fuckin|motherfucking)(?![\w'’])", re.I)
+_FUCKED_ADJ = re.compile(r"(?<![\w'’])fucked-up(?![\w'’])", re.I)
+
+def uz_fucked(t):
+    if "fuck" not in t.lower():
+        return t
+    def who(m):
+        w = m.group(1).lower().replace("’", "'").split()[0].replace("'m", "").replace("'re", "").replace("'s", "").replace("'ve", "")
+        u = {"i": "rasvo boʻldim", "im": "rasvo boʻldim", "we": "rasvo boʻldik", "you": "rasvo boʻlding",
+             "he": "u rasvo boʻldi", "she": "u rasvo boʻldi", "they": "ular rasvo boʻldi",
+             "it": "bu tamom boʻldi", "that": "bu tamom boʻldi", "this": "bu tamom boʻldi",
+             "everything": "hammasi tamom boʻldi"}.get(w, "tamom boʻldi")
+        before = m.string[:m.start()].rstrip()
+        return u[:1].upper() + u[1:] if (not before or before[-1] in ".!?…") else u
+    t = re.sub(r"(?i)(?<![\w'’])fuck(?:ing|in['’]?)?\s+hell(?![\w'’])|(?<![\w'’])fuck\s+(?:me|it|this|that)(?=\s*(?:[,!.?…]|$))", "Jin ursin", t)
+    t = re.sub(r"(?i)(?<![\w'’])(?:fucking|fuckin['’]?)\s+(?=(?:good|great|bad|hard|easy|hot|cold|fast|slow|big|small|cool|nice|"
+               r"beautiful|expensive|cheap|long|funny|crazy|right|sure|close|lucky|amazing|awesome|tired|delicious|strong|"
+               r"smart|stupid|insane|huge)\b)", "very ", t)
+    t = _FUCKED_ADJ.sub("rasvo", t)
+    t = _FUCKED_WHO.sub(who, t)
+    t = _FUCKED_REST.sub("tamom boʻldi", t)
+    t = _FUCKING.sub(lambda m: "La'nati" if m.group(0)[:1].isupper() else "la'nati", t)
+    return t
+
+def uz_exclaims(t):
+    """Swear words and exclamations as an Uzbek speaker says them; 'claim' = say, not 'olmoq'."""
+    def say(m, base="say"):
+        e = (m.group(1) or "").lower()
+        w = {"s": "says", "ed": "said", "ing": "saying"}.get(e, "say")
+        return w[:1].upper() + w[1:] if m.group(0)[:1].isupper() else w
+    t = _CLAIM_SAY.sub(say, t)
+    def claim_to(m):
+        before = re.findall(r"[A-Za-z']+", m.string[:m.start()])
+        who = before[-1].lower() if before else ""
+        pr = {"i": "I", "we": "we", "you": "you", "they": "they", "she": "she"}.get(who, "he")
+        one = pr in ("he", "she")
+        past = (m.group(1) or "").lower() == "ed"
+        if m.group(2).lower() == "be":
+            v = ("was" if pr == "I" or one else "were") if past else ("am" if pr == "I" else "is" if one else "are")
+        else:
+            v = "had" if past else ("has" if one else "have")
+        return say(m) + " that " + pr + " " + v
+    t = _CLAIM_TO.sub(claim_to, t)
+    t = _CLAIM_LIVES.sub(lambda m: ("took" if (m.group(1) or "").lower() == "ed" else "takes" if m.group(1) else "take") + " ", t)
+    if not re.search(r"(?i)god|lord|jesus|damn|dammit|shit|crap|fuck|hell|holy|oh\b|omg|wow|whoa|oops|ouch|\bow\b|yikes|phew|ugh|yay|"
+                     r"hooray|gosh|jeez|geez|man\b|thank goodness|screw|freaking|frickin|bloody|bitch|motherf", t):
+        return t
+    t = uz_fucked(t)
+    t = _SWEAR_ADJ.sub("very ", t)
+    t = _WTH_RE.sub(lambda m: ("Bu nima balo" + m.group(1)) if m.group(1) is not None else
+                    ("What" if m.group(0)[:1].isupper() else "what"), t)
+    t = _EX_RE.sub(lambda m: _EX_MAP.get(re.sub(r"\s+", " ", m.group(1).lower().replace("’", "").replace("'", "")), m.group(1)), t)
+    t = _EX1_RE.sub(lambda m: EXCLAIM_ONE[m.group(1).lower()], t)
+    return t
+
 def plain_idioms(t):
+    t = uz_exclaims(t)
     t = cool_to_great(t)
     low = t.lower().replace("’", "'")
     for (rx, en, plain), key in zip(IDIOM_RE, IDIOM_KEYS):
@@ -1047,7 +1449,8 @@ def passive_to_active(t):
 # Google translates proper nouns that are also ordinary words ("Game Store" -> oʻyin doʻkoni,
 # "Apple" -> olma). Before translation every name in the English line is written the Uzbek way
 # (as it sounds), so the translator sees an unknown word and leaves it alone.
-NOT_NAMES = set("""i i'm i'll i've i'd mr mrs ms dr st god okay ok
+NOT_NAMES = set("""padaringga la'nat la'natilar hayot jahldor shikoyat qilish la'nati lanati rasvo boʻldim boʻldik boʻlding boʻldi tamom ular hammasi eh xudoyim xudo xudoga jin ursin voy bo bey ura uff bu nima balo ha albatta shukur haqqi yorlaqasin qilardik ham yoʻq hech qachon
+i i'm i'll i've i'd mr mrs ms dr st god okay ok
 monday tuesday wednesday thursday friday saturday sunday january february march april may june july
 august september october november december english russian uzbek american british french german
 spanish chinese japanese korean italian turkish arabic christmas easter internet tv""".split())
@@ -1461,6 +1864,14 @@ def get_captions(vid):
 
 FILLER = re.compile(r"(?:u+m+|u+h+|u+h+m+|e+r+m+|h+m+|m+h*m+)[,.]?", re.I)
 
+_CJK = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]")
+def _join_words(ws):
+    """Japanese and Chinese are written without spaces between words."""
+    out = ""
+    for w in ws:
+        out += w if (out and _CJK.search(out[-1]) and _CJK.search(w[:1])) else ((" " if out else "") + w)
+    return out
+
 def merge_lines(snips):
     """Cut the subtitles into whole sentences, each with the time its first word is spoken.
     Caption pieces split sentences anywhere ("...and when I get them," / "I can be better"),
@@ -1477,7 +1888,7 @@ def merge_lines(snips):
             words.append((w, s["start"] + dur * k / max(len(ws), 1)))
     if not words:
         return []
-    punctuated = sum(bool(re.search(r"[.!?…]$", w)) for w, _ in words) >= max(2, len(words) // 60)
+    punctuated = sum(bool(re.search(r"[.!?…。！？؟]$", w)) for w, _ in words) >= max(2, len(words) // 60)
     max_len, max_words = (14.0, 40) if punctuated else (7.0, 20)
     short = re.compile(r"^(mr|mrs|ms|dr|st|vs|jr|sr|etc|no)\.$", re.I)   # not sentence ends
 
@@ -1485,19 +1896,19 @@ def merge_lines(snips):
     def flush():
         if cur:
             lines.append({"start": cur[0][1], "end": cur[-1][1] + 0.6,
-                          "text": " ".join(w for w, _ in cur)})
+                          "text": _join_words([w for w, _ in cur])})
             cur.clear()
     for i, (w, t) in enumerate(words):
         if cur and not punctuated and t - cur[-1][1] > 1.2:
             flush()                                      # a pause ends a line in unpunctuated captions
         cur.append((w, t))
-        ends = bool(re.search(r"[.!?…][\"')\]]*$", w)) and not short.match(w)
+        ends = bool(re.search(r"[.!?…。！？؟][\"')\]」』]*$", w)) and not short.match(w)
         too_long = cur[-1][1] - cur[0][1] > max_len or len(cur) >= max_words
-        if ends and len(cur) >= 3:
+        if ends and (len(cur) >= 3 or (_CJK.search(w) and len(_join_words([x for x, _ in cur])) >= 5)):
             flush()
         elif too_long:
             # cut after the last comma if there is one, so the line still reads naturally
-            cut = max((k for k, (x, _) in enumerate(cur[:-1]) if x.endswith((",", ";", ":"))), default=None)
+            cut = max((k for k, (x, _) in enumerate(cur[:-1]) if x.endswith((",", ";", ":", "、", "，", "،", "؛"))), default=None)
             if cut is not None and cut >= 3:
                 rest = cur[cut + 1:]
                 del cur[cut + 1:]
@@ -1509,7 +1920,9 @@ def merge_lines(snips):
     # very short pieces ("Oh." / "Yeah.") join the next line
     out = []
     for l in lines:
-        if out and len(out[-1]["text"].split()) < 3 and l["start"] - out[-1]["end"] < 1.0:
+        prev = out[-1]["text"] if out else ""
+        size = len(prev.split()) if not _CJK.search(prev) else len(prev) // 3
+        if out and size < 3 and l["start"] - out[-1]["end"] < 1.0:
             out[-1]["text"] += " " + l["text"]
             out[-1]["end"] = l["end"]
         else:
@@ -1546,7 +1959,14 @@ def yt_process(jid):
         # loud straight from the voice service: re-encoding every clip with ffmpeg was the slowest
         # step on the small free server (about 2 s per sentence)
         clip = os.path.join(j["dir"], f"c{n}.mp3")
-        return bool(u.strip(" .")) and tts(speak_names(u, l.get("src", l["text"])), voice, clip, "+50%")
+        if not u.strip(" ."):
+            return False
+        # speak a little faster when the sentence has little time, so the voice fits its place in the video
+        # (the voice service keeps the voice natural; speeding up on the phone sounds rushed)
+        nxt = lines[n + 1]["start"] if n + 1 < len(lines) else l["end"] + 0.5
+        slot = max(nxt - l["start"], 0.8)
+        speed = int(min(40, max(0, (len(u) / 14.0 / slot - 1) * 100 + 5)))
+        return tts(speak_names(u, l.get("src", l["text"])), voice, clip, "+50%", f"+{speed}%")
 
     with ThreadPoolExecutor(max_workers=4) as pool:                # 4 clips at the same time
         i, idle = 0, time.time()
@@ -1568,7 +1988,8 @@ def yt_process(jid):
                 yt_cache.pop((j["vid"], j["voice"], j.get("style")), None)
                 shutil.rmtree(j["dir"], ignore_errors=True)
                 return
-            part = lines[i:i + (24 if GEMINI_KEY else 8)]
+            size = 4 if i == 0 else (10 if i < 14 else (24 if GEMINI_KEY else 8))   # small first batch: voice starts in seconds
+            part = lines[i:i + size]
             base = i
             i += len(part)
             src = [l["text"] for l in part]
@@ -1581,8 +2002,15 @@ def yt_process(jid):
                 uz, lang_used = ai, "ai"
             else:
                 lang_used = lang
+                if lang == "uz" and any(not (l["text"] or "").strip() and l.get("src") for l in part):
+                    miss = [k for k, l in enumerate(part) if not (l["text"] or "").strip() and l.get("src")]
+                    tr = translate_all([part[k]["src"] for k in miss], j.get("src_lang") or "en", lambda f: None)
+                    src = list(src)
+                    for k, x in zip(miss, tr):
+                        src[k] = x or ""
+                    lang_used = "en"
                 uz = src if lang == "uz" else translate_all(protect_names([passive_to_active(plain_idioms(x)) for x in src])
-                                                            if lang == "en" else src,
+                                                            if lang == "en" else [foreign_idioms(x, lang) for x in src],
                                                             lang, lambda f: None)
             if lang != "uz" and not any((u or "").strip() for u in uz):
                 raise RuntimeError("Tarjima xizmati javob bermadi. Ilovadan foydalaning yoki keyinroq urinib koʻring.")
@@ -1736,12 +2164,14 @@ def yt_merge(captions: str = Form(...)):
     texts = [fix_names(l["text"]) for l in lines]
     if lang.startswith("en"):
         texts = protect_names([passive_to_active(plain_idioms(t)) for t in texts])
+    elif lang in FOREIGN_IDIOMS:
+        texts = [foreign_idioms(t, lang) for t in texts]
     return {"lang": lang, "lines": [{"start": round(l["start"], 2), "end": round(l["end"], 2),
                                      "text": t} for l, t in zip(lines, texts)]}
 
 @app.post("/api/yt")
 def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = Form(""),
-             style: str = Form("informal"), stream: str = Form(""), total: int = Form(0)):
+             style: str = Form("informal"), stream: str = Form(""), total: int = Form(0), src_lang: str = Form("")):
     vid = yt_id(url)
     if not vid:
         raise HTTPException(400, "Bu YouTube havolasi emas.")
@@ -1756,7 +2186,8 @@ def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = For
     os.makedirs(jdir)
     yt_jobs[jid] = {"dir": jdir, "vid": vid, "voice": voice, "state": "queued", "progress": 0,
                     "message": "Navbatda…", "error": None, "lines": [], "total": None,
-                    "lang": None, "updated": time.time(), "captions": caps, "style": style}
+                    "lang": None, "updated": time.time(), "captions": caps, "style": style,
+                    "src_lang": (src_lang or "").split("-")[0][:5].lower() or None}
     if stream == "1" and caps and caps[2]:
         # the phone sends the first sentences now and the rest while the video is already playing
         yt_jobs[jid].update(stream=True, final=False, src_lines=list(caps[0]), total=max(total, len(caps[0])),
@@ -1766,7 +2197,7 @@ def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = For
     return {"job_id": jid, "video_id": vid}
 
 @app.post("/api/yt/{jid}/append")
-def yt_append(jid: str, captions: str = Form(...), offset: int = Form(0), final: str = Form("")):
+def yt_append(jid: str, captions: str = Form(...), offset: int = Form(0), final: str = Form(""), total: int = Form(0)):
     """Phone: more translated sentences for a video that has already started."""
     j = yt_jobs.get(jid)
     if not j:
@@ -1778,6 +2209,8 @@ def yt_append(jid: str, captions: str = Form(...), offset: int = Form(0), final:
         raw = json.loads(captions).get("snippets", [])
     except Exception:
         raise HTTPException(400, "Subtitrlar notoʻgʻri.")
+    if total > 0:
+        j["total"] = max(total, j.get("got", 0))
     got = j["got"]
     if offset <= got:                                    # repeated or overlapping send: keep only the new part
         new = raw[got - offset:]
