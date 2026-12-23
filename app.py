@@ -423,7 +423,9 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
         "'wow' -> 'Voy-boʻ!', 'oh no' -> 'Voy, yoʻq!', 'thank god' -> 'Xudoga shukur'. Uzbek words already in a line "
         "(Eh Xudoyim, Jin ursin, Voy-boʻ, la'nati, rasvo boʻldim, tamom boʻldi…) stay as they are. "
         "'fucking' + noun -> 'la'nati'; 'I'm fucked / I fucked up' -> 'rasvo boʻldim' (we -> 'rasvo boʻldik'); "
-        "'it's / everything is fucked up' -> 'tamom boʻldi'; 'son of a bitch' -> 'Padaringga la'nat'; 'bitch' -> 'la'nati'.\n"
+        "'it's / everything is fucked up' -> 'tamom boʻldi'; 'son of a bitch' -> 'Padaringga la'nat'; 'bitch' -> 'la'nati'; 'fuck off' -> 'Yoʻqol!'; "
+        "'I don't give a fuck' -> 'Meni qiziqtirmaydi' (he -> 'Uni qiziqtirmaydi', 'who gives a fuck' -> 'Kimni qiziqtiradi?'); "
+        "'shit' as a thing ('this is shit', 'piece of shit') -> 'palakat'; 'bullshit' -> 'yolgʻon'.\n"
         "- 'claim' meaning to say or insist is '… deb da'vo qilmoq' or '… deydi', never 'olmoq'; "
         "only 'claim a prize/reward/title' is 'olmoq'.\n"
         "- Keep names of people, brands, shops, games, channels as names: write them as they sound in Uzbek Latin "
@@ -1314,12 +1316,39 @@ def uz_fucked(t):
     t = _FUCKING.sub(lambda m: "La'nati" if m.group(0)[:1].isupper() else "la'nati", t)
     return t
 
+_DGAF_WHO = {"i": "Meni", "we": "Bizni", "you": "Seni", "he": "Uni", "she": "Uni", "they": "Ularni"}
+_DGAF = re.compile(r"(?<![\w'’])(i|we|you|he|she|they)\s+(?:really\s+|just\s+)?(?:don['’]?t|do\s+not|doesn['’]?t|does\s+not|didn['’]?t|did\s+not|"
+                   r"couldn['’]?t|could\s+not|won['’]?t|will\s+not)\s+(?:really\s+)?(?:give|care)\s+(?:a|one)\s+"
+                   r"(?:fuck|fucking\s+thing|shit|damn|crap|rat['’]?s\s+ass)(?:\s+about\s+(?:it|that|this))?(?![\w'’])", re.I)
+_WGAF = re.compile(r"(?<![\w'’])who\s+(?:the\s+hell\s+)?(?:gives|cares)\s+a\s+(?:fuck|shit|damn|crap)(?![\w'’])", re.I)
+_FOFF = re.compile(r"(?<![\w'’])(?:just\s+|now\s+)?(?:fuck|piss|bugger|sod)\s+off(?![\w'’])", re.I)
+_BS = re.compile(r"(?<![\w'’])(?:total\s+|complete\s+|such\s+|utter\s+)?(?:bullshit|bull\s+shit|bullcrap|horseshit|bollocks)(?![\w'’])", re.I)
+_SHIT_N = re.compile(r"(?<![\w'’])(?:(?:a\s+|this\s+|that\s+|the\s+)?piece\s+of\s+(?:shit|crap)|(?<=\bis\s)(?:total\s+|complete\s+|pure\s+)?shit|"
+                     r"(?<=['’]s\s)(?:total\s+|complete\s+|pure\s+)?shit|(?<=\bwas\s)(?:total\s+|complete\s+)?shit|"
+                     r"(?<=\bthis\s)shit|(?<=\bthat\s)shit|(?<=\bsuch\s)shit|(?<=\bthe\s)shit|(?<=\blike\s)shit)(?![\w'’])", re.I)
+
+def uz_slang(t):
+    """User's own list: fuck off = Yoʻqol, don't give a fuck = Meni qiziqtirmaydi, shit (thing) = palakat, bullshit = yolgʻon."""
+    low = t.lower()
+    if not any(k in low for k in ("fuck", "shit", "piss", "damn", "crap", "bull", "bs", "bollocks", "bugger", "sod", "care")):
+        return t
+    def cap(u, m):
+        before = m.string[:m.start()].rstrip()
+        return u if (not before or before[-1] in ".!?…:\"") else u[:1].lower() + u[1:]
+    t = _DGAF.sub(lambda m: cap(_DGAF_WHO[m.group(1).lower()] + " qiziqtirmaydi", m), t)
+    t = _WGAF.sub(lambda m: cap("Kimni qiziqtiradi", m), t)
+    t = _FOFF.sub(lambda m: cap("Yoʻqol", m), t)
+    t = _BS.sub(lambda m: cap("Yolgʻon", m) if m.group(0)[:1].isupper() else "yolgʻon", t)
+    t = _SHIT_N.sub("palakat", t)
+    return t
+
 def uz_exclaims(t):
     """Swear words and exclamations as an Uzbek speaker says them; 'claim' = say, not 'olmoq'."""
     def say(m, base="say"):
         e = (m.group(1) or "").lower()
         w = {"s": "says", "ed": "said", "ing": "saying"}.get(e, "say")
         return w[:1].upper() + w[1:] if m.group(0)[:1].isupper() else w
+    t = uz_slang(t)
     t = _CLAIM_SAY.sub(say, t)
     def claim_to(m):
         before = re.findall(r"[A-Za-z']+", m.string[:m.start()])
@@ -1500,7 +1529,7 @@ def passive_to_active(t):
 # Google translates proper nouns that are also ordinary words ("Game Store" -> oʻyin doʻkoni,
 # "Apple" -> olma). Before translation every name in the English line is written the Uzbek way
 # (as it sounds), so the translator sees an unknown word and leaves it alone.
-NOT_NAMES = set("""padaringga la'nat la'natilar hayot jahldor shikoyat qilish la'nati lanati rasvo boʻldim boʻldik boʻlding boʻldi tamom ular hammasi eh xudoyim xudo xudoga jin ursin voy bo bey ura uff bu nima balo ha albatta shukur haqqi yorlaqasin qilardik ham yoʻq hech qachon
+NOT_NAMES = set("""padaringga la'nat la'natilar hayot jahldor shikoyat qilish la'nati lanati rasvo boʻldim boʻldik boʻlding boʻldi tamom ular hammasi eh xudoyim xudo xudoga jin ursin voy bo bey ura uff bu nima balo ha albatta shukur haqqi yorlaqasin qilardik ham yoʻq hech qachon yoʻqol qiziqtirmaydi qiziqtiradi meni seni uni bizni ularni kimni palakat yolgʻon
 i i'm i'll i've i'd mr mrs ms dr st god okay ok
 monday tuesday wednesday thursday friday saturday sunday january february march april may june july
 august september october november december english russian uzbek american british french german
