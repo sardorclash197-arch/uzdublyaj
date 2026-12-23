@@ -432,6 +432,10 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
         "(McDonald's -> Makdonalds, Game Store -> Geym Stor, Michael -> Maykl). Never translate a name.\n"
         "- Write numbers and dates the Uzbek way (29-sentyabr, 1990-yillarda).\n"
         "- Each line will be spoken in the same time as the original line: keep it about the same length, never much longer.\n"
+        "- Dub only what people SAY. If a line is clearly sung (song lyrics, a chorus) or is only a sound "
+        "(laughing, crying, screaming, humming, 'la la la', a noise or a description of a noise), return exactly \"~\" for that line. "
+        "Real exclamations with a meaning (oh my god, wow, damn) are speech: translate them. "
+        "If you are not sure whether a line is sung or spoken, treat it as speech and translate it.\n"
         "- One output line per input line, same order, same count. Do not merge, split, skip or explain.\n"
         "- Lines may be cut in the middle of a sentence; translate them so they still join naturally.\n"
         "Return ONLY a JSON array of strings.\n\n"
@@ -459,7 +463,7 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
             out = [re.sub(r"^\s*\d+[.)]\s*", "", str(x)).strip() for x in out]
             if len(out) == len(lines) and sum(1 for x in out if x) >= len(lines) * 0.8:
                 AI_STATS["ok"] += 1
-                return out
+                return ["" if re.fullmatch(r"[\s~\"'.]*", x) else x for x in out]     # "~": a song or a sound, stays silent
             AI_STATS["last_error"] = f"wrong line count {len(out)}/{len(lines)}"
         except urllib.error.HTTPError as e:
             AI_STATS["last_error"] = f"HTTP {e.code} ({model})"
@@ -1942,6 +1946,72 @@ def get_captions(vid):
                 for x in pick.fetch()]
     return snippets, pick.language_code.split("-")[0]
 
+# ---- songs and sounds are never dubbed: only what people SAY is translated ----
+_NOTE = "♪♫♩♬🎵🎶"
+_TAGS = re.compile(r"\[[^\]]{0,120}\]|【[^】]{0,60}】")                      # [Music], [door slams], [in Spanish]
+_SOUND_WORD = re.compile(
+    r"\b(?:music|song|sing(?:s|ing)|hum(?:s|ming)|laugh\w*|chuckl\w*|giggl\w*|sigh\w*|gasp\w*|cough\w*|sneez\w*|sniff\w*|"
+    r"sob(?:s|bing)|cry(?:ing)|cries|scream\w*|shout(?:s|ing)|yell(?:s|ing)|groan\w*|moan\w*|grunt\w*|pant(?:s|ing)|breath(?:es|ing)|exhales?|inhales?|"
+    r"applau\w*|clap(?:s|ping)|cheer(?:s|ing)|crowd|audience|whistl\w*|bark\w*|growl\w*|meow\w*|chirp\w*|"
+    r"slams?|creak\w*|bang(?:s|ing)|knock(?:s|ing)|beep\w*|buzz\w*|ring(?:s|ing)|thunder|explosions?|explod\w*|gunshots?|gunfire|"
+    r"sirens?|honk\w*|engine|footsteps|static|silence|inaudible|indistinct|chatter|"
+    r"музыка|песня|по[её]т|смех|сме[её]тся|аплодисменты|вздыхает|крик\w*|кашляет|стук|"
+    r"música|canción|risas?|ríe|aplausos|suspira|grita\w*|risos|música|palmas|musique|rires?|applaudissements|musik|lachen|"
+    r"müzik|gülüyor|alkış\w*|musiqa|kulgi|qarsaklar)\b|音楽|笑|拍手|歓声|ため息|موسيقى|ضحك|تصفيق", re.I)
+_LAUGH = re.compile(r"(?<![\w'’-])(?:(?:b?w?a?h[ae]h[ae](?:h[ae]?)*|h[ae](?:[\s,-]+h[ae])+|(?:ха|хе|ja|je)(?:[\s,-]+(?:ха|хе|ja|je)){2,}|"
+                    r"(?:ja|je){2,}j?|[ао]?(?:ха|хе){2,}х?|ع?ه{3,}|a{3,}r*g*h+|a{4,}|o{4,}h*|e{4,}k*|"
+                    r"(la|na|da|doo|sha)(?:[\s,-]+\1){2,}|m+h*m+[\s-]?h+m+|[a-z]?z{3,}|sh{2,}))(?![\w'’-])\s*,?", re.I)
+
+def _drop_parens(m):
+    body = m.group(1).strip()
+    # (LAUGHS), (door creaks): a sound. "(which is true)": the speaker's own words, kept
+    letters = [c for c in body if c.isalpha()]
+    caps = len(letters) > 3 and all(c == c.upper() for c in letters) and any(c != c.lower() for c in letters)
+    return " " if not body or caps or (len(body.split()) <= 5 and not re.match(r"(?:i|you|he|she|we|they|it)\b", body, re.I) and _SOUND_WORD.search(body)) else m.group(0)
+
+def only_speech(snips):
+    """Takes songs (text between music notes) and sounds ([door slams], (laughs), *sighs*, ha-ha-ha) out of the
+    subtitles, so nothing is translated or voiced there and the video's own sound is heard."""
+    def is_note(c):
+        return c in _NOTE
+    texts = [str(x.get("text") or "") for x in snips]
+    notes = [[k for k, c in enumerate(t) if is_note(c)] for t in texts]
+    def words(t):
+        return bool(re.search(r"\w", _TAGS.sub("", t)))
+    drop_to = -1                                     # pieces up to this one are the middle of a song
+    out = []
+    for i, (x, t, nt) in enumerate(zip(snips, texts, notes)):
+        if i <= drop_to and not nt:
+            continue
+        if nt:
+            a, b = nt[0], nt[-1]
+            before, after = t[:a], t[b + 1:]
+            if a == b:
+                if i <= drop_to:                     # "…last words ♪": the song that started earlier ends here
+                    t = after
+                elif words(after):                   # "♪ first words": a song starts
+                    t = before
+                    for k in range(i + 1, min(i + 7, len(snips))):
+                        if notes[k]:
+                            if words(texts[k][:notes[k][0]]) and len(notes[k]) == 1 and not words(texts[k][notes[k][0] + 1:]):
+                                drop_to = k          # its closing note
+                            break
+                else:                                # a note alone, or after a sentence: only the note goes
+                    t = before
+            else:
+                # "Hello ♪ la la ♪ bye": the words outside the notes are speech
+                t = before + " " + after
+        t = _TAGS.sub(" ", t)
+        t = re.sub(r"[(（]([^()（）]{0,120})[)）]", _drop_parens, t)
+        t = re.sub(r"\*([^*]{1,40})\*", lambda m: " " if _SOUND_WORD.search(m.group(1)) else m.group(1), t)
+        t = _LAUGH.sub(" ", t)
+        t = re.sub(r"\s+([,.!?…])", r"\1", t)
+        t = re.sub(r",+([.!?…])", r"\1", t)
+        t = re.sub(r"^[\s,.!?…-]+(?=\w)", "", t)
+        if re.search(r"\w", t):
+            out.append({**x, "text": t})
+    return out
+
 FILLER = re.compile(r"(?:u+m+|u+h+|u+h+m+|e+r+m+|h+m+|m+h*m+)[,.]?", re.I)
 
 _CJK = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]")
@@ -1958,7 +2028,7 @@ def merge_lines(snips):
     and half sentences translate badly, so words are re-joined and split at . ! ? instead.
     Captions without punctuation (YouTube's automatic ones) are split at pauses."""
     words = []                                   # (word, time it is spoken)
-    for s in snips:
+    for s in only_speech(snips):
         t = NOISE.sub(" ", s["text"].replace("\n", " "))
         ws = re.sub(r"\s+", " ", t).strip().split()
         dur = max(s["dur"], 0.3)
@@ -1981,6 +2051,8 @@ def merge_lines(snips):
     for i, (w, t) in enumerate(words):
         if cur and not punctuated and t - cur[-1][1] > 1.2:
             flush()                                      # a pause ends a line in unpunctuated captions
+        elif cur and t - cur[-1][1] > 6:
+            flush()                                      # a song or a long silence in between: not one sentence
         cur.append((w, t))
         ends = bool(re.search(r"[.!?…。！？؟][\"')\]」』]*$", w)) and not short.match(w)
         too_long = cur[-1][1] - cur[0][1] > max_len or len(cur) >= max_words
@@ -2026,7 +2098,7 @@ def yt_process(jid):
         snips, lang = get_captions(j["vid"])
     lines = snips if merged else merge_lines(snips)
     if not lines:
-        raise RuntimeError("Subtitrlar boʻsh.")
+        raise RuntimeError("Bu videoda gapirilgan soʻz topilmadi: faqat musiqa yoki tovushlar bor.")
     if j.get("stream"):                        # the phone is still translating the rest: lines keep arriving
         lines = j["src_lines"]
         j.update(lang=lang, message="Tarjima va ovoz…")
@@ -2167,7 +2239,7 @@ def yt_process(jid):
                 uz = src if lang == "uz" else translate_all(protect_names([passive_to_active(plain_idioms(x)) for x in src])
                                                             if lang == "en" else [foreign_idioms(x, lang) for x in src],
                                                             lang, lambda f: None)
-            if lang != "uz" and not any((u or "").strip() for u in uz):
+            if not ai and lang != "uz" and not any((u or "").strip() for u in uz):
                 raise RuntimeError("Tarjima xizmati javob bermadi. Ilovadan foydalaning yoki keyinroq urinib koʻring.")
             texts = []
             for l, u in zip(part, uz):
@@ -2309,7 +2381,7 @@ def parse_phone_captions(raw):
     except Exception:
         raise HTTPException(400, "Subtitrlar notoʻgʻri.")
     if not snips:
-        raise HTTPException(400, "Subtitrlar boʻsh.")
+        raise HTTPException(400, "Bu videoda gapirilgan soʻz topilmadi: faqat musiqa yoki tovushlar bor.")
     return snips, lang, merged
 
 @app.post("/api/yt/merge")
@@ -2479,7 +2551,7 @@ def yt_audio(jid: str):
 def yt_srt(jid: str):
     j = _yt(jid)
     body = "".join(f"{k}\n{ts(l['start'])} --> {ts(max(l['end'], l['start'] + 1))}\n{l['uz']}\n\n"
-                   for k, l in enumerate(j["lines"], 1))
+                   for k, l in enumerate([x for x in j["lines"] if (x["uz"] or "").strip()], 1))
     return Response(body, media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="uzbek_{j["vid"]}.srt"'})
 
@@ -2504,8 +2576,11 @@ def ai_listen(wav, context, style="informal"):
         "do not repeat the earlier lines.\n"
         "- This is a live dub: be BRIEF. Say the same meaning in fewer words than the original, drop fillers "
         "(um, you know, like, I mean) and repetitions, so it can be spoken quickly.\n"
-        "- If there is no clear speech (only music, singing, noise or silence), or the speech is already Uzbek, "
-        "return an empty uz.\n"
+        "- Translate only people TALKING. Never translate a song, singing, rap over music or lyrics, even when the words are clear, "
+        "and never describe or imitate sounds (laughing, crying, screaming, noises, music). If someone talks while music plays, "
+        "translate only the talking.\n"
+        "- If nobody is talking (only music, singing, sounds or silence), or the speech is already Uzbek, "
+        "return an empty src and an empty uz.\n"
         'Return ONLY JSON: {"src": "what was said", "uz": "Uzbek translation"}\n'
         + ("Earlier lines (context only): " + " | ".join(context) if context else ""))
     parts = [{"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(wav).decode()}}, {"text": prompt}]
