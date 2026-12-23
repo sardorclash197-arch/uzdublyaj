@@ -30,6 +30,10 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite").strip()  
 
 VOICE_MAN = "uz-UZ-SardorNeural"
 VOICE_WOMAN = "uz-UZ-MadinaNeural"
+VOICE_DEEP = "uz-UZ-SardorNeural|deep"          # the man's voice made lower and calmer: a film-narrator voice
+
+def voice_of(name):
+    return VOICE_WOMAN if name == "woman" else VOICE_DEEP if name == "deep" else VOICE_MAN
 PITCH_LIMIT = 165  # Hz: above = woman, below = man
 
 # Names and brands that must never be translated (atoqli otlar)
@@ -1732,6 +1736,8 @@ def translate_all(texts, lang, progress):
 def pick_voices(wav16k, segs, mode):
     if mode == "man":
         return [VOICE_MAN] * len(segs)
+    if mode == "deep":
+        return [VOICE_DEEP] * len(segs)
     if mode == "woman":
         return [VOICE_WOMAN] * len(segs)
     try:
@@ -1759,7 +1765,14 @@ def pick_voices(wav16k, segs, mode):
 
 async def _tts(text, voice, path, volume="+0%", rate="+0%"):
     import edge_tts
-    await edge_tts.Communicate(text, voice, volume=volume, rate=rate).save(path)
+    pitch = "+0Hz"
+    if voice.endswith("|deep"):                       # deep narrator: lower pitch, a little slower and calmer
+        voice, pitch = voice.split("|")[0], "-16Hz"
+        try:
+            rate = f"{int(rate.rstrip('%')) - 4:+d}%"
+        except ValueError:
+            pass
+    await edge_tts.Communicate(text, voice, volume=volume, rate=rate, pitch=pitch).save(path)
 
 def tts(text, voice, path, volume="+0%", rate="+0%"):
     for attempt in range(4):
@@ -2109,7 +2122,7 @@ def yt_process(jid):
         j.update(lang=lang, message="Tarjima va ovoz…")
     else:
         j.update(total=len(lines), lang=lang, message="Tarjima va ovoz…")
-    voice = VOICE_WOMAN if j["voice"] == "woman" else VOICE_MAN
+    voice = voice_of(j["voice"])
     from concurrent.futures import ThreadPoolExecutor
 
     def make_clip(n, l, u):
@@ -2413,7 +2426,7 @@ def yt_start(url: str = Form(...), voice: str = Form("man"), captions: str = For
     vid = yt_id(url)
     if not vid:
         raise HTTPException(400, "Bu YouTube havolasi emas.")
-    voice = "woman" if voice == "woman" else "man"
+    voice = voice if voice in ("woman", "deep") else "man"
     style = "formal" if style == "formal" else "informal"
     caps = parse_phone_captions(captions) if captions else None
     old = yt_cache.get((vid, voice, style))
@@ -2661,7 +2674,7 @@ def live_piece(audio: UploadFile = File(...), session: str = Form(""), style: st
     secs = dur or len(wav) / 32000
     need = len(uz) / 14.0                           # about 14 letters a second at normal speed
     rate = int(min(45, max(10, (need / max(secs, 1.0) - 1) * 100 + 10)))
-    ok = tts(uz, VOICE_WOMAN if voice == "woman" else VOICE_MAN, path, "+100%", f"+{rate}%")
+    ok = tts(uz, voice_of(voice), path, "+100%", f"+{rate}%")
     audio_b64 = ""
     if ok and os.path.exists(path):
         import base64
