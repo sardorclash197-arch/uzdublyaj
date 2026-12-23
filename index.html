@@ -319,7 +319,7 @@ async function poll(id) {
 // The video plays in YouTube's official player. Uzbek clips are played on top,
 // each one when the video reaches its line, sped up a little if it is longer than its slot.
 const Y = { job: null, lines: [], done: false, player: null, ready: false, cur: -1, started: false,
-            waiting: false, voices: [new Audio(), new Audio()], apiLoaded: null, blobs: new Map() };
+            waiting: false, voices: [new Audio(), new Audio(), new Audio()], prep: null, apiLoaded: null, blobs: new Map() };
 Y.voice = Y.voices[0];
 Y.voices.forEach(a => { a.preload = "auto"; });
 
@@ -617,31 +617,61 @@ function fadeOut(a) {                    // a short fade instead of a hard cut b
   const t = setInterval(() => { v -= 0.25; if (v <= 0) { clearInterval(t); a.pause(); a.volume = 1; } else a.volume = v; }, 30);
 }
 
+function slotOf(k) {                      // seconds the speaker talks in line k
+  const L = Y.lines[k], next = Y.lines[k + 1];
+  return Math.max((next ? next.start : L.end + 1.5) - L.start - 0.05, 0.6);
+}
+function rateFor(a, k) {                  // speed the voice so it ends together with the speaker
+  return Math.min(Math.max((a.duration - 0.12) / slotOf(k), 1), 1.55);
+}
+// the next sentence is loaded into a spare player while the current one speaks, so it starts instantly
+async function prepare(k) {
+  const L = Y.lines[k];
+  if (!L || !L.audio || (Y.prep && Y.prep.k === k)) return;
+  const url = await getClip(L.n);
+  if (!url || Y.cur >= k) return;
+  const a = Y.voices.find(v => v !== Y.voice && v.paused) || Y.voices.find(v => v !== Y.voice);
+  const p = { k, a, ready: false };
+  Y.prep = p;
+  a.onloadedmetadata = () => { if (Y.prep === p) p.ready = true; };
+  a.src = url;
+  try { a.load(); } catch (e) {}
+}
+
+function start(a, k) {
+  const L = Y.lines[k];
+  const rate = rateFor(a, k);
+  a.playbackRate = rate;
+  try { a.preservesPitch = true; } catch (e) {}
+  const late = Y.player.getCurrentTime() - L.start;               // how late we are, in video seconds
+  a.currentTime = Math.min(Math.max(0.06, late > 0.25 ? late * rate : 0.06), Math.max(a.duration - 0.1, 0));
+  a.volume = 1;
+  if (Y.ready && Y.player.getPlayerState() === YT.PlayerState.PLAYING) a.play().catch(() => {});
+}
+
 async function playLine(k) {
   const L = Y.lines[k];
   Y.cur = k;
   $("#sub").textContent = L.uz; $("#orig").textContent = L.src;
   preload();
-  if (!L.audio) { Y.voices.forEach(fadeOut); return; }
+  if (!L.audio) { Y.voices.forEach(fadeOut); prepare(k + 1); return; }
+  const old = Y.voice;
+  if (Y.prep && Y.prep.k === k && Y.prep.ready) {                // already loaded: no delay at all
+    const a = Y.prep.a; Y.prep = null; Y.voice = a;
+    if (old !== a) fadeOut(old);
+    start(a, k);
+    prepare(k + 1);
+    return;
+  }
   const url = (await getClip(L.n)) || clipUrl(L.n);
   if (Y.cur !== k) return;                                        // the video moved on meanwhile
-  const old = Y.voice, a = Y.voices[Y.voices[0] === old ? 1 : 0];
+  const a = Y.voices.find(v => v !== old && (!Y.prep || v !== Y.prep.a)) || Y.voices[0];
+  if (Y.prep && Y.prep.a === a) Y.prep = null;
   Y.voice = a;
   fadeOut(old);
-  const next = Y.lines[k + 1];
-  const slot = Math.max((next ? next.start : L.end + 3) - L.start, 0.6);
-  a.volume = 1;
-  a.onloadedmetadata = () => {
-    if (Y.cur !== k) return;
-    const rate = Math.min(Math.max(a.duration / slot, 1), 1.35);   // the voice is already made to fit; only a small push here
-    a.playbackRate = rate;
-    try { a.preservesPitch = true; } catch (e) {}
-    const t = Y.player.getCurrentTime();
-    const off = (t - L.start) * rate;
-    if (off > 0.4) a.currentTime = Math.min(off, Math.max(a.duration - 0.1, 0));
-    if (Y.ready && Y.player.getPlayerState() === YT.PlayerState.PLAYING) a.play().catch(() => {});
-  };
+  a.onloadedmetadata = () => { if (Y.cur === k && Y.voice === a) start(a, k); };
   a.src = url;
+  prepare(k + 1);
 }
 
 setInterval(() => {
@@ -656,11 +686,11 @@ setInterval(() => {
     Y.waiting = false; $("#wait").style.display = "none"; Y.player.playVideo();
   }
   if (st !== YT.PlayerState.PLAYING) return;
-  const k = lineAt(t);
+  const k = lineAt(t + 0.12);                                       // start a moment early: players need ~0.1 s
   if (k < 0) { $("#sub").textContent = ""; return; }
   if (k !== Y.cur) {
     const a = Y.voice, left = a.paused || !a.duration ? 0 : (a.duration - a.currentTime) / (a.playbackRate || 1);
-    if (k === Y.cur + 1 && left > 0 && left < 0.7) return;          // last word of the previous sentence: let it finish
+    if (k === Y.cur + 1 && left > 0 && left < 0.35) return;          // last word of the previous sentence: let it finish
     playLine(k);                       // reached normally, or after a jump (starts mid-clip)
   }
 }, 100);

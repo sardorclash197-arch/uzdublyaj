@@ -2045,8 +2045,21 @@ def yt_process(jid):
         # (the voice service keeps the voice natural; speeding up on the phone sounds rushed)
         nxt = lines[n + 1]["start"] if n + 1 < len(lines) else l["end"] + 0.5
         slot = max(nxt - l["start"], 0.8)
-        speed = int(min(40, max(0, (len(u) / 14.0 / slot - 1) * 100 + 5)))
-        return tts(speak_names(u, l.get("src", l["text"])), voice, clip, "+50%", f"+{speed}%")
+        speed = int(min(45, max(0, (len(u) / 13.0 / slot - 1) * 100 + 8)))
+        text = speak_names(u, l.get("src", l["text"]))
+        ok = tts(text, voice, clip, "+50%", f"+{speed}%")
+        # check the real length: if the voice is still longer than the time the speaker talks,
+        # make it again a bit faster so it ends together with the original line
+        try:
+            if ok:
+                dur = _mp3_seconds(clip) - 0.15
+                if dur > slot * 1.04 and speed < 80:
+                    s2 = int(min(80, (1 + speed / 100.0) * dur / slot * 100 - 100 + 4))
+                    if s2 > speed + 3:
+                        ok = tts(text, voice, clip, "+50%", f"+{s2}%") or ok
+        except Exception:
+            pass
+        return ok
 
     # Voices are made by 10 workers at once, while the next sentences are already being translated,
     # and every sentence is handed to the phone the moment its voice is ready (in order).
