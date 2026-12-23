@@ -125,7 +125,9 @@
       <div class="row"><span class="muted">Asl ovoz</span><input id="bg" type="range" min="0" max="60" value="12"></div>
       <div class="bar"><div id="ytFill"></div></div>
       <div class="muted" id="ytMsg">Tayyorlanmoqda…</div>
+      <a class="dl" id="ytMp3" href="#" hidden>⬇ Oʻzbekcha ovoz (MP3)</a>
       <a class="dl" id="ytSrt" href="#" hidden>⬇ Oʻzbekcha subtitrlar</a>
+      <div class="muted" id="dlMsg"></div>
     </div>
   </section>
 
@@ -217,6 +219,21 @@ $("#autoGo").onclick = () => {
 $("#autoInfo").onclick = e => { e.preventDefault(); if (window.UzNative && window.UzNative.openAppInfo) window.UzNative.openAppInfo(); };
 if (autoSupported()) { try { const st = window.UzNative.autoState(); window.__uzAuto(!!st, st, true, false); } catch (e) {} }
 setInterval(() => { if (autoSupported() && $("#autoGo").dataset.on) { try { const st = window.UzNative.autoState(); window.__uzAuto(!!st, st, true, false); } catch (e) {} } }, 2000);
+
+/* ---------- downloads: saved to the phone's Downloads folder (app 1.6+), or by the browser ---------- */
+function saveFile(a, name) {
+  const url = new URL(a.getAttribute("href"), location.href).href;
+  if (window.UzNative && window.UzNative.download) {
+    window.UzNative.download(url, name);
+    $("#dlMsg").textContent = "⬇ Yuklab olinmoqda… Fayl telefoningizning «Download» papkasiga saqlanadi.";
+  } else if (window.UzNative) {
+    $("#dlMsg").innerHTML = 'Yuklab olish uchun ilovaning yangi versiyasi kerak. <a href="' + APK_URL + '">Yangi APK</a> (eskisini oʻchirib, keyin oʻrnating).';
+  } else {
+    const t = document.createElement("a"); t.href = url; t.download = name; document.body.appendChild(t); t.click(); t.remove();
+  }
+}
+$("#ytMp3").onclick = e => { e.preventDefault(); $("#dlMsg").textContent = "Ovoz fayli tayyorlanmoqda…"; saveFile($("#ytMp3"), "uzbek_ovoz_" + (Y.vid || "video") + ".mp3"); };
+$("#ytSrt").onclick = e => { e.preventDefault(); saveFile($("#ytSrt"), "uzbek_subtitr_" + (Y.vid || "video") + ".srt"); };
 $("#tabYt").onclick = () => tab("yt");
 $("#tabFile").onclick = () => tab("file");
 
@@ -424,7 +441,7 @@ async function startYt(url) {
   if (S) pushRest(S);
   Y.voices.forEach(a => a.pause());
   $("#ytBox").hidden = false; $("#sub").textContent = ""; $("#orig").textContent = "";
-  $("#ytPlay").hidden = false; $("#ytSrt").hidden = true;
+  $("#ytPlay").hidden = false; $("#ytSrt").hidden = true; $("#ytMp3").hidden = true; $("#dlMsg").textContent = ""; Y.vid = j.video_id;
   ytMsg("Subtitrlar olinmoqda…", 0);
   await ytApi();
   if (Y.player) { Y.player.cueVideoById(j.video_id); }
@@ -503,6 +520,7 @@ async function ytPoll(id) {
     if (j.state === "done") {
       Y.done = true; ytMsg("Tarjima tayyor ✓ (" + Y.lines.length + " ta gap)", 100);
       $("#ytSrt").href = "api/yt/" + id + "/srt"; $("#ytSrt").hidden = false;
+      $("#ytMp3").href = "api/yt/" + id + "/audio"; $("#ytMp3").hidden = false;
       return;
     }
     ytMsg(j.total ? "Tarjima: " + Y.lines.length + " / " + j.total + " gap" : (j.message || "Tayyorlanmoqda…"), pct);

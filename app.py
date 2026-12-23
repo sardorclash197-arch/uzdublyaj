@@ -315,6 +315,53 @@ _AI_LAST = [0.0]
 
 _AI_MODEL = [GEMINI_MODEL]
 _AI_NOTHINK = [True]          # ask the model to answer straight away, without long "thinking"
+# The free tier limits requests per minute for EACH model separately. Using two or three fast models
+# side by side doubles the speed, and when one is busy (503) or over its limit (429) the next one is used at once.
+_AI_POOL = []                 # model names, best first
+_AI_STATE = {}                # model -> {"last": time of last request, "busy": busy until}
+_AI_GAP = 4.2
+
+def _ai_pool():
+    if not _AI_POOL:
+        with _AI_LOCK:
+            if not _AI_POOL:
+                _AI_POOL.append(_AI_MODEL[0])
+                for m in _list_models()[:6]:
+                    if "lite" in m and m not in _AI_POOL and len(_AI_POOL) < 3:
+                        _AI_POOL.append(m)
+    return _AI_POOL
+
+def _ai_take():
+    """Pick the model that may be asked soonest, wait for its turn, and book it."""
+    while True:
+        with _AI_LOCK:
+            now = time.time()
+            ok = [m for m in _AI_POOL if _AI_STATE.get(m, {}).get("busy", 0) <= now] or list(_AI_POOL)
+            m = min(ok, key=lambda x: _AI_STATE.get(x, {}).get("last", 0))
+            st = _AI_STATE.setdefault(m, {"last": 0, "busy": 0})
+            wait = st["last"] + _AI_GAP - now
+            if wait <= 0:
+                st["last"] = now
+                return m
+        time.sleep(min(wait, 1.0))
+
+def _list_models():
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_KEY}&pageSize=200",
+                                    timeout=20) as r:
+            models = json.loads(r.read().decode()).get("models", [])
+    except Exception as e:
+        AI_STATS["last_error"] = "model list: " + str(e)[:80]
+        return []
+    names = [m["name"].split("/", 1)[-1] for m in models
+             if "generateContent" in m.get("supportedGenerationMethods", [])]
+    def score(n):
+        bad = any(w in n for w in ("image", "tts", "audio", "live", "embedding", "vision", "thinking", "exp", "learnlm", "gemma"))
+        ver = [float(x) for x in re.findall(r"gemini-(\d+(?:\.\d+)?)", n)] or [0]
+        return (not bad, "flash" in n, "preview" not in n, "lite" in n, ver[0], "latest" in n, -len(n))
+    names.sort(key=score, reverse=True)
+    return [n for n in names if score(n)[0] and score(n)[1]]
 
 def _pick_model():
     """Ask Google which models this key can use and take the newest plain Flash model."""
@@ -388,22 +435,19 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
         "Return ONLY a JSON array of strings.\n\n"
         + ("Earlier lines (for context only, do not translate):\n" + "\n".join(context) + "\n\n" if context else "")
         + "Lines to translate:\n" + "\n".join(f"{k + 1}. {t}" for k, t in enumerate(lines)))
-    def make_body():
+    def make_body(model):
         cfg = {"temperature": 0.5, "responseMimeType": "application/json"}
         if _AI_NOTHINK[0]:
-            cfg["thinkingConfig"] = {"thinkingBudget": 0} if re.search(r"gemini-2\.", _AI_MODEL[0]) else {"thinkingLevel": "minimal"}
+            cfg["thinkingConfig"] = {"thinkingBudget": 0} if re.search(r"gemini-2\.", model) else {"thinkingLevel": "minimal"}
         return json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}).encode()
-    for attempt in range(3):
-        body = make_body()
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{_AI_MODEL[0]}:generateContent?key={GEMINI_KEY}"
-        with _AI_LOCK:                               # the free tier allows only a few requests per minute
-            wait = _AI_LAST[0] + 4.2 - time.time()
-            if wait > 0:
-                time.sleep(wait)
-            _AI_LAST[0] = time.time()
+    _ai_pool()
+    for attempt in range(5):
+        model = _ai_take()
+        body = make_body(model)
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_KEY}"
         try:
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=90) as r:
+            with urllib.request.urlopen(req, timeout=60) as r:
                 data = json.loads(r.read().decode())
             text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
             text = re.sub(r"^```(?:json)?|```$", "", text).strip()
@@ -416,22 +460,29 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
                 return out
             AI_STATS["last_error"] = f"wrong line count {len(out)}/{len(lines)}"
         except urllib.error.HTTPError as e:
-            AI_STATS["last_error"] = f"HTTP {e.code}"
-            if e.code == 404:                           # model retired or renamed: find the current one
-                m = _pick_model()
-                if m and m != _AI_MODEL[0]:
-                    _AI_MODEL[0] = m
-                    continue
-                break
+            AI_STATS["last_error"] = f"HTTP {e.code} ({model})"
+            if e.code == 404:                           # model retired or renamed: drop it, find the current one
+                with _AI_LOCK:
+                    if model in _AI_POOL and len(_AI_POOL) > 1:
+                        _AI_POOL.remove(model)
+                    elif model in _AI_POOL:
+                        m = _pick_model()
+                        if m and m != model:
+                            _AI_POOL[_AI_POOL.index(model)] = m
+                            _AI_MODEL[0] = m
+                continue
             if e.code == 400 and _AI_NOTHINK[0]:        # this model does not accept the no-thinking setting
                 _AI_NOTHINK[0] = False
                 continue
             if e.code in (400, 401, 403):               # bad key: do not keep trying
                 break
-            time.sleep(6 * (attempt + 1))               # 429 / 5xx: wait and try again
+            with _AI_LOCK:                              # 429 / 5xx: rest this model, the next one is used at once
+                _AI_STATE.setdefault(model, {"last": 0, "busy": 0})["busy"] = time.time() + (60 if e.code == 429 else 20)
+            if len(_AI_POOL) == 1:
+                time.sleep(3 * (attempt + 1))
         except Exception as e:
             AI_STATS["last_error"] = str(e)[:120]
-            time.sleep(2)
+            time.sleep(1)
     AI_STATS["fail"] += 1
     return None
 
@@ -1999,7 +2050,26 @@ def yt_process(jid):
             time.sleep(0.1)
 
     threading.Thread(target=publisher, daemon=True).start()
-    with ThreadPoolExecutor(max_workers=10) as pool:               # 10 clips at the same time
+    def size_at(b):
+        return 4 if b == 0 else (12 if b < 16 else (40 if GEMINI_KEY else 10))   # small first batch: voice starts in seconds
+
+    ai_pool = ThreadPoolExecutor(max_workers=2)                # the next batch is translated while this one is voiced
+    ahead = {}
+
+    def ai_for(b, n):
+        prt = lines[b:b + n]
+        if not (GEMINI_KEY and (lang != "uz" or any(l.get("src") for l in prt))):
+            return None
+        ctx = [l.get("src", l["text"]) for l in lines[max(0, b - 4):b]]
+        return ai_translate([l.get("src", l["text"]) for l in prt], ctx, j.get("style", "informal"),
+                            j.get("src_lang") or ("en" if lang == "uz" else lang))
+
+    def prefetch(b):
+        n = size_at(b)
+        if GEMINI_KEY and b not in ahead and b + n <= len(lines):   # only whole batches
+            ahead[b] = (n, ai_pool.submit(ai_for, b, n))
+
+    with ThreadPoolExecutor(max_workers=16) as pool:               # 16 clips at the same time
         i, idle = 0, time.time()
         while True:
             publish()
@@ -2017,6 +2087,7 @@ def yt_process(jid):
                 # nobody has asked about this video for 3 minutes: stop and free the server.
                 # If the phone comes back it gets "not found" and starts the job again.
                 stop_pub.set()
+                ai_pool.shutdown(wait=False, cancel_futures=True)
                 for p in list(pending):
                     p[3].cancel()
                 yt_jobs.pop(jid, None)
@@ -2026,16 +2097,20 @@ def yt_process(jid):
             while len(pending) > 80:                               # far ahead already: let the voices catch up
                 time.sleep(0.2)
                 publish()
-            size = 4 if i == 0 else (12 if i < 16 else (30 if GEMINI_KEY else 10))   # small first batch: voice starts in seconds
+            size = size_at(i)
             part = lines[i:i + size]
             base = i
             i += len(part)
+            pre = ahead.pop(base, None)
+            if pre is None and GEMINI_KEY:                         # this batch first, then the next two in parallel
+                pre = (len(part), ai_pool.submit(ai_for, base, len(part)))
+            prefetch(i)
+            prefetch(i + size_at(i))
             src = [l["text"] for l in part]
             orig = [l.get("src", l["text"]) for l in part]          # the speaker's own words
             ai = None
-            if GEMINI_KEY and (lang != "uz" or any(l.get("src") for l in part)):
-                ctx = [l.get("src", l["text"]) for l in lines[max(0, base - 4):base]]
-                ai = ai_translate(orig, ctx, j.get("style", "informal"), j.get("src_lang") or ("en" if lang == "uz" else lang))
+            if pre and pre[0] == len(part):
+                ai = pre[1].result()
             if ai:
                 uz, lang_used = ai, "ai"
             else:
@@ -2064,6 +2139,7 @@ def yt_process(jid):
             publish()
         stop_pub.set()
         publish(block=True)
+    ai_pool.shutdown(wait=False, cancel_futures=True)
     j.update(state="done", progress=100, message="Tayyor!")
 
 def yt_worker():
@@ -2285,6 +2361,77 @@ def yt_clip(jid: str, n: int):
     if not os.path.exists(p):
         raise HTTPException(404, "Hali tayyor emas.")
     return FileResponse(p, media_type="audio/mpeg", headers={"Cache-Control": "max-age=86400"})
+
+def _mp3_seconds(path):
+    """Exact length of an MP3 by walking its frames (fast: only the 4-byte headers are read)."""
+    br1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+    br2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+    sr_tab = {3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000]}
+    with open(path, "rb") as f:
+        data = f.read()
+    k, secs = 0, 0.0
+    if data[:3] == b"ID3" and len(data) > 10:
+        k = 10 + ((data[6] & 0x7f) << 21 | (data[7] & 0x7f) << 14 | (data[8] & 0x7f) << 7 | (data[9] & 0x7f))
+    n = len(data)
+    while k + 4 <= n:
+        if data[k] != 0xFF or (data[k + 1] & 0xE0) != 0xE0:
+            k += 1
+            continue
+        ver = (data[k + 1] >> 3) & 3
+        bi, si, pad = (data[k + 2] >> 4) & 15, (data[k + 2] >> 2) & 3, (data[k + 2] >> 1) & 1
+        if ver == 1 or bi in (0, 15) or si == 3 or ((data[k + 1] >> 1) & 3) != 1:   # not a layer III frame
+            k += 1
+            continue
+        sr = sr_tab[ver][si]
+        kbps = (br1 if ver == 3 else br2)[bi]
+        size = (144 if ver == 3 else 72) * kbps * 1000 // sr + pad
+        if size < 5:
+            k += 1
+            continue
+        secs += (1152 if ver == 3 else 576) / sr
+        k += size
+    return secs
+
+_track_lock = threading.Lock()
+
+@app.get("/api/yt/{jid}/audio")
+def yt_audio(jid: str):
+    """The whole Uzbek voice of the video as one MP3 file, each sentence at its own time (for listening offline)."""
+    j = yt_jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "Topilmadi (muddati oʻtgan boʻlishi mumkin).")
+    j["seen"] = time.time()
+    ready = [l for l in j["lines"] if l.get("audio") and os.path.exists(os.path.join(j["dir"], f"c{l['n']}.mp3"))]
+    if not ready:
+        raise HTTPException(400, "Hali ovoz tayyor emas.")
+    out = os.path.join(j["dir"], f"uzbek_{len(ready)}.mp3")
+    with _track_lock:
+        if not os.path.exists(out):
+            sil = os.path.join(j["dir"], "silence.mp3")
+            if not os.path.exists(sil):
+                run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "30",
+                     "-c:a", "libmp3lame", "-b:a", "48k", sil])
+            rows, t = [], 0.0
+            for l in ready:
+                gap = l["start"] - t
+                while gap > 0.05:                                   # silence until the sentence's own moment
+                    d = min(gap, 29.0)
+                    rows += [f"file '{sil}'", f"outpoint {d:.3f}"]
+                    gap -= d
+                    t += d
+                f = os.path.join(j["dir"], f"c{l['n']}.mp3")
+                rows.append(f"file '{f}'")
+                t += _mp3_seconds(f)
+            lst = os.path.join(j["dir"], "track.txt")
+            with open(lst, "w") as fh:
+                fh.write("\n".join(rows) + "\n")
+            tmp = out + ".part.mp3"
+            run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst,
+                 "-c", "copy", tmp])
+            os.replace(tmp, out)
+    name = f"uzbek_{j['vid']}.mp3"
+    return FileResponse(out, media_type="audio/mpeg", filename=name,
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 @app.get("/api/yt/{jid}/srt")
 def yt_srt(jid: str):
