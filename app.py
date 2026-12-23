@@ -335,13 +335,20 @@ def _ai_pool():
                         _AI_POOL.append(m)
     return _AI_POOL
 
+def _ai_strike(model):
+    """A model that keeps failing (overloaded, hanging) is dropped; the main model always stays. Call with _AI_LOCK."""
+    st = _AI_STATE.setdefault(model, {"last": 0, "busy": 0})
+    st["strikes"] = st.get("strikes", 0) + 1
+    if st["strikes"] >= 2 and model != _AI_MODEL[0] and model in _AI_POOL and len(_AI_POOL) > 1:
+        _AI_POOL.remove(model)
+
 def _ai_take():
     """Pick the model that may be asked soonest, wait for its turn, and book it."""
     while True:
         with _AI_LOCK:
             now = time.time()
             ok = [m for m in _AI_POOL if _AI_STATE.get(m, {}).get("busy", 0) <= now] or list(_AI_POOL)
-            m = min(ok, key=lambda x: _AI_STATE.get(x, {}).get("last", 0))
+            m = min(ok, key=lambda x: (_AI_STATE.get(x, {}).get("last", 0) + (0 if x == _AI_MODEL[0] else 1.5)))
             st = _AI_STATE.setdefault(m, {"last": 0, "busy": 0})
             wait = st["last"] + _AI_GAP - now
             if wait <= 0:
@@ -466,7 +473,8 @@ def ai_translate(lines, context, style="informal", src_lang="en", budgets=None, 
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_KEY}"
         try:
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=60) as r:
+            # a healthy answer takes 1-6 s; waiting 60 s on an overloaded model froze the whole video
+            with urllib.request.urlopen(req, timeout=10 if len(lines) <= 12 else 22) as r:
                 data = json.loads(r.read().decode())
             text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
             text = re.sub(r"^```(?:json)?|```$", "", text).strip()
@@ -496,12 +504,17 @@ def ai_translate(lines, context, style="informal", src_lang="en", budgets=None, 
             if e.code in (400, 401, 403):               # bad key: do not keep trying
                 break
             with _AI_LOCK:                              # 429 / 5xx: rest this model, the next one is used at once
-                _AI_STATE.setdefault(model, {"last": 0, "busy": 0})["busy"] = time.time() + (60 if e.code == 429 else 20)
+                _AI_STATE.setdefault(model, {"last": 0, "busy": 0})["busy"] = time.time() + (60 if e.code == 429 else 180)
+                _ai_strike(model)
             if len(_AI_POOL) == 1:
                 time.sleep(3 * (attempt + 1))
-        except Exception as e:
-            AI_STATS["last_error"] = str(e)[:120]
-            time.sleep(1)
+        except Exception as e:                          # timed out or the connection dropped: rest it, use another
+            AI_STATS["last_error"] = f"{type(e).__name__} ({model}): " + str(e)[:80]
+            with _AI_LOCK:
+                _AI_STATE.setdefault(model, {"last": 0, "busy": 0})["busy"] = time.time() + 120
+                _ai_strike(model)
+            if len(_AI_POOL) == 1:
+                time.sleep(1)
     AI_STATS["fail"] += 1
     return None
 
