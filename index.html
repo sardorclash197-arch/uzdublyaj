@@ -640,7 +640,7 @@ function slotOf(k) {                      // seconds the speaker talks in line k
   return Math.max((next ? next.start : L.end + 1.5) - L.start - 0.05, 0.6);
 }
 function rateFor(a, k) {                  // speed the voice so it ends together with the speaker
-  return Math.min(Math.max((a.duration - 0.12) / slotOf(k), 1), 1.55);
+  return Math.min(Math.max((a.duration - 0.12) / slotOf(k), 1), 1.12);   // at most a touch faster: never rushed
 }
 // the next sentence is loaded into a spare player while the current one speaks, so it starts instantly
 async function prepare(k) {
@@ -662,7 +662,7 @@ function start(a, k) {
   a.playbackRate = rate;
   try { a.preservesPitch = true; } catch (e) {}
   const late = Y.player.getCurrentTime() - L.start;               // how late we are, in video seconds
-  a.currentTime = Math.min(Math.max(0.06, late > 0.25 ? late * rate : 0.06), Math.max(a.duration - 0.1, 0));
+  a.currentTime = late > 4 ? Math.min(late * rate, Math.max(a.duration - 0.1, 0)) : 0.06;   // start from the first word (skip only after a jump)
   a.volume = 1;
   if (Y.ready && Y.player.getPlayerState() === YT.PlayerState.PLAYING) a.play().catch(() => {});
 }
@@ -708,7 +708,7 @@ setInterval(() => {
   if (k < 0) { $("#sub").textContent = ""; return; }
   if (k !== Y.cur) {
     const a = Y.voice, left = a.paused || !a.duration ? 0 : (a.duration - a.currentTime) / (a.playbackRate || 1);
-    if (k === Y.cur + 1 && left > 0 && left < 0.35) return;          // last word of the previous sentence: let it finish
+    if (k === Y.cur + 1 && left > 0 && left < 2.5) return;           // the previous sentence is still speaking: let it finish, never cut
     playLine(k);                       // reached normally, or after a jump (starts mid-clip)
   }
 }, 100);

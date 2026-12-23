@@ -387,7 +387,7 @@ LANG_NAMES = {"en": "English", "ru": "Russian", "es": "Spanish", "pt": "Portugue
               "ar": "Arabic", "de": "German", "fr": "French", "ko": "Korean", "zh": "Chinese", "hi": "Hindi",
               "it": "Italian", "kk": "Kazakh", "tg": "Tajik", "fa": "Persian"}
 
-def ai_translate(lines, context, style="informal", src_lang="en"):
+def ai_translate(lines, context, style="informal", src_lang="en", budgets=None):
     """lines: source sentences; context: a few earlier source sentences. Returns Uzbek lines or None."""
     if not GEMINI_KEY or not lines:
         return None
@@ -438,9 +438,14 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
         "If you are not sure whether a line is sung or spoken, treat it as speech and translate it.\n"
         "- One output line per input line, same order, same count. Do not merge, split, skip or explain.\n"
         "- Lines may be cut in the middle of a sentence; translate them so they still join naturally.\n"
-        "Return ONLY a JSON array of strings.\n\n"
+        + ("- Each line shows [≤N] = the most characters a dubber can say, at normal speed, in the time that person speaks. "
+           "Keep each Uzbek line within its N: say the SAME meaning more briefly (drop filler words, use short everyday words, "
+           "no repeating). Never leave out a line or its main meaning; never merge lines.\n" if budgets else "")
+        + "Return ONLY a JSON array of strings.\n\n"
         + ("Earlier lines (for context only, do not translate):\n" + "\n".join(context) + "\n\n" if context else "")
-        + "Lines to translate:\n" + "\n".join(f"{k + 1}. {t}" for k, t in enumerate(lines)))
+        + "Lines to translate:\n" + "\n".join(
+            f"{k + 1}. " + (f"[≤{budgets[k]}] " if budgets and k < len(budgets) and budgets[k] else "") + t
+            for k, t in enumerate(lines)))
     def make_body(model):
         cfg = {"temperature": 0.5, "responseMimeType": "application/json"}
         if _AI_NOTHINK[0]:
@@ -460,7 +465,7 @@ def ai_translate(lines, context, style="informal", src_lang="en"):
             out = json.loads(text)
             if isinstance(out, dict):
                 out = next((v for v in out.values() if isinstance(v, list)), [])
-            out = [re.sub(r"^\s*\d+[.)]\s*", "", str(x)).strip() for x in out]
+            out = [re.sub(r"^\s*\[≤?\s*\d+\]\s*", "", re.sub(r"^\s*\d+[.)]\s*", "", str(x))).strip() for x in out]
             if len(out) == len(lines) and sum(1 for x in out if x) >= len(lines) * 0.8:
                 AI_STATS["ok"] += 1
                 return ["" if re.fullmatch(r"[\s~\"'.]*", x) else x for x in out]     # "~": a song or a sound, stays silent
@@ -2117,7 +2122,7 @@ def yt_process(jid):
         # (the voice service keeps the voice natural; speeding up on the phone sounds rushed)
         nxt = lines[n + 1]["start"] if n + 1 < len(lines) else l["end"] + 0.5
         slot = max(nxt - l["start"], 0.8)
-        speed = int(min(45, max(0, (len(u) / 13.0 / slot - 1) * 100 + 8)))
+        speed = int(min(20, max(0, (len(u) / 13.0 / slot - 1) * 100 + 5)))
         text = speak_names(u, l.get("src", l["text"]))
         ok = tts(text, voice, clip, "+100%", f"+{speed}%")
         # check the real length: if the voice is still longer than the time the speaker talks,
@@ -2125,8 +2130,8 @@ def yt_process(jid):
         try:
             if ok:
                 dur = _mp3_seconds(clip) - 0.15
-                if dur > slot * 1.04 and speed < 80:
-                    s2 = int(min(80, (1 + speed / 100.0) * dur / slot * 100 - 100 + 4))
+                if dur > slot * 1.15 and speed < 30:
+                    s2 = int(min(30, (1 + speed / 100.0) * dur / slot * 100 - 100 + 2))
                     if s2 > speed + 3:
                         ok = tts(text, voice, clip, "+100%", f"+{s2}%") or ok
         except Exception:
@@ -2175,8 +2180,13 @@ def yt_process(jid):
         if not (GEMINI_KEY and (lang != "uz" or any(l.get("src") for l in prt))):
             return None
         ctx = [l.get("src", l["text"]) for l in lines[max(0, b - 4):b]]
+        budgets = []
+        for i, l in enumerate(prt):                       # how much Uzbek fits in the time this person talks
+            nx = lines[b + i + 1]["start"] if b + i + 1 < len(lines) else l["end"] + 0.6
+            room = max(nx - l["start"], 0.8)
+            budgets.append(max(12, int(room * 14.5)))     # ~14.5 letters/second, a little faster than normal speech
         return ai_translate([l.get("src", l["text"]) for l in prt], ctx, j.get("style", "informal"),
-                            j.get("src_lang") or ("en" if lang == "uz" else lang))
+                            j.get("src_lang") or ("en" if lang == "uz" else lang), budgets)
 
     def prefetch(b):
         n = size_at(b)
