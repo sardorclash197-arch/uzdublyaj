@@ -391,7 +391,7 @@ LANG_NAMES = {"en": "English", "ru": "Russian", "es": "Spanish", "pt": "Portugue
               "ar": "Arabic", "de": "German", "fr": "French", "ko": "Korean", "zh": "Chinese", "hi": "Hindi",
               "it": "Italian", "kk": "Kazakh", "tg": "Tajik", "fa": "Persian"}
 
-def ai_translate(lines, context, style="informal", src_lang="en", budgets=None):
+def ai_translate(lines, context, style="informal", src_lang="en", budgets=None, narrator=False):
     """lines: source sentences; context: a few earlier source sentences. Returns Uzbek lines or None."""
     if not GEMINI_KEY or not lines:
         return None
@@ -416,7 +416,11 @@ def ai_translate(lines, context, style="informal", src_lang="en", budgets=None):
            "давай -> qani / boʻpti); 'ты' to a friend -> 'sen', 'вы' -> 'siz'. Names stay as names in Latin letters.\n"
            if src_lang == "ru" else "")
         + f"Style: {tone}.\n"
-        "Rules:\n"
+        + ("Voice: a calm, deep film narrator with composed gravity. Prefer clear literary word order over colloquial "
+           "contractions (but keep it natural, not bookish). Mark the breath pauses in the punctuation: a comma where the "
+           "clause turns, and a dash (—) just before the key word of an important line. Keep emotions controlled: "
+           "restrained anger or sorrow, never shouting.\n" if narrator else "")
+        + "Rules:\n"
         "- Translate the MEANING, never word by word. Idioms, slang, jokes and set phrases get the Uzbek expression a native "
         "speaker would really say (e.g. 'break a leg' -> 'omad!', 'piece of cake' -> 'juda oson', 'that's cool' -> 'zoʻr-ku').\n"
         "- Make it sound like real speech in a real dialogue: natural word order, natural particles (-da, -ku, -chi, axir, mana), "
@@ -1767,9 +1771,10 @@ async def _tts(text, voice, path, volume="+0%", rate="+0%"):
     import edge_tts
     pitch = "+0Hz"
     if voice.endswith("|deep"):                       # deep narrator: lower pitch, a little slower and calmer
-        voice, pitch = voice.split("|")[0], "-16Hz"
+        voice, pitch = voice.split("|")[0], "-20Hz"           # low chest voice
+        text = re.sub(r"\s*[—–]\s*", " — ", text)            # dashes and commas give the breath pauses
         try:
-            rate = f"{int(rate.rstrip('%')) - 4:+d}%"
+            rate = f"{int(rate.rstrip('%')) - 6:+d}%"        # unhurried
         except ValueError:
             pass
     await edge_tts.Communicate(text, voice, volume=volume, rate=rate, pitch=pitch).save(path)
@@ -2199,7 +2204,7 @@ def yt_process(jid):
             room = max(nx - l["start"], 0.8)
             budgets.append(max(12, int(room * 14.5)))     # ~14.5 letters/second, a little faster than normal speech
         return ai_translate([l.get("src", l["text"]) for l in prt], ctx, j.get("style", "informal"),
-                            j.get("src_lang") or ("en" if lang == "uz" else lang), budgets)
+                            j.get("src_lang") or ("en" if lang == "uz" else lang), budgets, j.get("voice") == "deep")
 
     def prefetch(b):
         n = size_at(b)
