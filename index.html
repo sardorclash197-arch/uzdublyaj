@@ -125,6 +125,7 @@
       <div class="row"><span class="muted">Asl ovoz</span><input id="bg" type="range" min="0" max="60" value="12"></div>
       <div class="bar"><div id="ytFill"></div></div>
       <div class="muted" id="ytMsg">Tayyorlanmoqda…</div>
+      <a class="dl" id="ytMp4" href="#" hidden>🎬 Videoni oʻzbekcha ovoz bilan yuklab olish (MP4)</a>
       <a class="dl" id="ytMp3" href="#" hidden>⬇ Oʻzbekcha ovoz (MP3)</a>
       <a class="dl" id="ytSrt" href="#" hidden>⬇ Oʻzbekcha subtitrlar</a>
       <div class="muted" id="dlMsg"></div>
@@ -233,6 +234,26 @@ function saveFile(a, name) {
   }
 }
 $("#ytMp3").onclick = e => { e.preventDefault(); $("#dlMsg").textContent = "Ovoz fayli tayyorlanmoqda…"; saveFile($("#ytMp3"), "uzbek_ovoz_" + (Y.vid || "video") + ".mp3"); };
+$("#ytMp4").onclick = e => {
+  e.preventDefault();
+  if (!(window.UzNative && window.UzNative.saveVideo)) {
+    $("#dlMsg").innerHTML = window.UzNative
+      ? 'Video yuklab olish uchun ilovaning yangi versiyasi (1.7) kerak. <a href="' + APK_URL + '">Yangi APK</a> (eskisini oʻchirib, keyin oʻrnating).'
+      : "Videoni oʻzbekcha ovoz bilan yuklab olish faqat UzDublyaj ilovasida ishlaydi.";
+    return;
+  }
+  const audio = new URL("api/yt/" + $("#ytMp4").dataset.job + "/audio", location.href).href;
+  const title = (Y.player && Y.player.getVideoData) ? (Y.player.getVideoData().title || "") : "";
+  window.UzNative.saveVideo(Y.vid, audio, title);
+  $("#dlMsg").textContent = "🎬 Boshlandi… Ilovani yopsangiz ham davom etadi (bildirishnomada koʻrinadi).";
+  clearInterval(window.__vsTimer);
+  const t0 = Date.now();
+  window.__vsTimer = setInterval(() => {
+    let st = {}; try { st = JSON.parse(window.UzNative.videoState()); } catch (x) {}
+    if (st.status) $("#dlMsg").textContent = (st.running ? "🎬 " + st.percent + "% — " : "") + st.status;
+    if (!st.running && Date.now() - t0 > 6000) clearInterval(window.__vsTimer);
+  }, 1500);
+};
 $("#ytSrt").onclick = e => { e.preventDefault(); saveFile($("#ytSrt"), "uzbek_subtitr_" + (Y.vid || "video") + ".srt"); };
 $("#tabYt").onclick = () => tab("yt");
 $("#tabFile").onclick = () => tab("file");
@@ -441,7 +462,7 @@ async function startYt(url) {
   if (S) pushRest(S);
   Y.voices.forEach(a => a.pause());
   $("#ytBox").hidden = false; $("#sub").textContent = ""; $("#orig").textContent = "";
-  $("#ytPlay").hidden = false; $("#ytSrt").hidden = true; $("#ytMp3").hidden = true; $("#dlMsg").textContent = ""; Y.vid = j.video_id;
+  $("#ytPlay").hidden = false; $("#ytSrt").hidden = true; $("#ytMp3").hidden = true; $("#ytMp4").hidden = true; $("#dlMsg").textContent = ""; Y.vid = j.video_id;
   ytMsg("Subtitrlar olinmoqda…", 0);
   await ytApi();
   if (Y.player) { Y.player.cueVideoById(j.video_id); }
@@ -521,6 +542,7 @@ async function ytPoll(id) {
       Y.done = true; ytMsg("Tarjima tayyor ✓ (" + Y.lines.length + " ta gap)", 100);
       $("#ytSrt").href = "api/yt/" + id + "/srt"; $("#ytSrt").hidden = false;
       $("#ytMp3").href = "api/yt/" + id + "/audio"; $("#ytMp3").hidden = false;
+      $("#ytMp4").dataset.job = id; $("#ytMp4").hidden = false;
       return;
     }
     ytMsg(j.total ? "Tarjima: " + Y.lines.length + " / " + j.total + " gap" : (j.message || "Tayyorlanmoqda…"), pct);
