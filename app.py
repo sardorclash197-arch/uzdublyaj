@@ -2047,7 +2047,7 @@ def yt_process(jid):
         slot = max(nxt - l["start"], 0.8)
         speed = int(min(45, max(0, (len(u) / 13.0 / slot - 1) * 100 + 8)))
         text = speak_names(u, l.get("src", l["text"]))
-        ok = tts(text, voice, clip, "+50%", f"+{speed}%")
+        ok = tts(text, voice, clip, "+100%", f"+{speed}%")
         # check the real length: if the voice is still longer than the time the speaker talks,
         # make it again a bit faster so it ends together with the original line
         try:
@@ -2056,7 +2056,7 @@ def yt_process(jid):
                 if dur > slot * 1.04 and speed < 80:
                     s2 = int(min(80, (1 + speed / 100.0) * dur / slot * 100 - 100 + 4))
                     if s2 > speed + 3:
-                        ok = tts(text, voice, clip, "+50%", f"+{s2}%") or ok
+                        ok = tts(text, voice, clip, "+100%", f"+{s2}%") or ok
         except Exception:
             pass
         return ok
@@ -2576,7 +2576,7 @@ def live_piece(audio: UploadFile = File(...), session: str = Form(""), style: st
     secs = dur or len(wav) / 32000
     need = len(uz) / 14.0                           # about 14 letters a second at normal speed
     rate = int(min(45, max(10, (need / max(secs, 1.0) - 1) * 100 + 10)))
-    ok = tts(uz, VOICE_WOMAN if voice == "woman" else VOICE_MAN, path, "+50%", f"+{rate}%")
+    ok = tts(uz, VOICE_WOMAN if voice == "woman" else VOICE_MAN, path, "+100%", f"+{rate}%")
     audio_b64 = ""
     if ok and os.path.exists(path):
         import base64

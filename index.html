@@ -569,11 +569,28 @@ async function ytPoll(id) {
   setTimeout(() => ytPoll(id), Y.lines.length < 6 ? 700 : 2000);   // ask often until the first voices are ready
 }
 
+// the Uzbek voice goes through a booster: about 2x louder than normal, with a limiter so it never crackles
+const LOUD = { ctx: null, on: false };
+function loudOn() {
+  try {
+    if (!LOUD.ctx) LOUD.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const c = LOUD.ctx;
+    c.resume().then(() => {
+      if (LOUD.on || c.state !== "running") return;             // only when sound really flows, never silence the voice
+      const comp = c.createDynamicsCompressor();
+      comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.15;
+      const g = c.createGain(); g.gain.value = 2.2;
+      g.connect(comp); comp.connect(c.destination);
+      for (const a of Y.voices) { try { c.createMediaElementSource(a).connect(g); } catch (e) {} }
+      LOUD.on = true;
+    }).catch(() => {});
+  } catch (e) {}
+}
 // tapping our own button counts as the user's permission to play sound on phones
 $("#ytPlay").onclick = async () => {
   const SIL = "data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4LjI5LjEwMAAAAAAAAAAAAAAA//tQwAAAAAAAAAAAAAAAAAAAAAAASW5mbwAAAA8AAAACAAABhgC7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7//////////////////////////////////////////////////////////////////8AAAAATGF2YzU4LjU0AAAAAAAAAAAAAAAAJAAAAAAAAAAAAYYoRBqpAAAAAAAAAAAAAAAAAAAA";
   for (const a of Y.voices) { try { a.src = SIL; await a.play(); a.pause(); } catch (e) {} }
-  Y.started = true; $("#ytPlay").hidden = true;
+  Y.started = true; $("#ytPlay").hidden = true; loudOn();
   if (Y.ready) Y.player.playVideo();
 };
 $("#bg").oninput = () => { if (Y.ready) Y.player.setVolume(+$("#bg").value); };
@@ -581,6 +598,7 @@ $("#bg").oninput = () => { if (Y.ready) Y.player.setVolume(+$("#bg").value); };
 function onState(e) {
   if (e.data === YT.PlayerState.PLAYING) {
     if (!Y.started) { Y.started = true; $("#ytPlay").hidden = true; }
+    loudOn();
     Y.player.setVolume(+$("#bg").value);
     if (Y.voice.src && Y.cur >= 0 && Y.voice.currentTime < (Y.voice.duration || 0)) Y.voice.play().catch(() => {});
   } else if (e.data === YT.PlayerState.PAUSED || e.data === YT.PlayerState.BUFFERING || e.data === YT.PlayerState.ENDED) {
